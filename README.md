@@ -12,14 +12,14 @@ A minimal, security-hardened team and project management panel built with **Reac
 ### 6-Box Auto-Verifying Email OTP
 ![Email OTP verification screen](docs/screenshots/otp.jpg)
 
-### Team & Settings Dashboard
-![Team and Settings overview dashboard](docs/screenshots/dashboard.jpg)
+### Workspace Overview Dashboard
+![Workspace Overview dashboard](docs/screenshots/dashboard.jpg)
 
-### Work Items (Clean Toolbar, No Project Icons)
+### Work Items
 ![Work items list view](docs/screenshots/work-items.jpg)
 
-### Direct Email Composer (Resend)
-![Direct email composer using Resend](docs/screenshots/email.jpg)
+### Email Client (Resend)
+![Workspace email client with inbox, sent threads, and composer](docs/screenshots/email.jpg)
 
 ---
 

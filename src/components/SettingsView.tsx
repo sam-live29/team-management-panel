@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
+  CheckSquare,
   ChevronDown,
   ChevronUp,
   Copy,
@@ -14,11 +15,13 @@ import {
   Send,
   Shield,
   ShieldCheck,
+  Square,
   Tag,
   Trash2,
   Upload,
   UserPlus,
   Users,
+  X,
 } from 'lucide-react';
 import {
   EmailSettingsTab,
@@ -243,10 +246,13 @@ export function WorkspaceSettingsView({
   const [slugDraft, setSlugDraft] = useState(store.workspace.slug);
   const [slugError, setSlugError] = useState('');
 
-  // Member directory filters & sort
+  // Member directory filters, sort & selection
   const [memberSearch, setMemberSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<'all' | MemberRole>('all');
-  const [memberSort, setMemberSort] = useState<'name' | 'role' | 'email'>('name');
+  const [memberSort, setMemberSort] = useState<'name' | 'role' | 'email' | 'workload'>('name');
+  const [selectedMemberIds, setSelectedMemberIds] = useState<Set<string>>(new Set());
+  const [bulkRoleTarget, setBulkRoleTarget] = useState<MemberRole>('Member');
+  const [inspectingMember, setInspectingMember] = useState<Member | null>(null);
 
   // Edit member dialog
   const [editingMember, setEditingMember] = useState<Member | null>(null);
@@ -260,7 +266,9 @@ export function WorkspaceSettingsView({
 
   // Invite dialog
   const [inviteOpen, setInviteOpen] = useState(false);
+  const [inviteBulkMode, setInviteBulkMode] = useState(false);
   const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteBulkEmails, setInviteBulkEmails] = useState('');
   const [inviteRole, setInviteRole] = useState<MemberRole>('Member');
   const [inviteTitle, setInviteTitle] = useState('');
   const [inviteSendEmail, setInviteSendEmail] = useState(true);
@@ -299,8 +307,9 @@ export function WorkspaceSettingsView({
     }
   }, [initialEmailTo]);
 
-  // Invitations filter & revoke confirm
+  // Invitations filter, search & revoke confirm
   const [inviteFilter, setInviteFilter] = useState<'all' | Invitation['status']>('all');
+  const [inviteSearch, setInviteSearch] = useState('');
   const [revokingInvite, setRevokingInvite] = useState<Invitation | null>(null);
 
   // Reset workspace confirm
@@ -360,6 +369,24 @@ export function WorkspaceSettingsView({
     };
   };
 
+  const memberWorkloadMap = useMemo(() => {
+    const stateMap = new Map(store.states.map((s) => [s.id, s]));
+    const map = new Map<string, { open: number; completed: number; projects: number }>();
+    for (const m of store.members) {
+      const assigned = store.workItems.filter((w) => w.assigneeIds.includes(m.id));
+      const completed = assigned.filter((w) => stateMap.get(w.stateId)?.group === 'completed').length;
+      const open = assigned.filter((w) => {
+        const g = stateMap.get(w.stateId)?.group;
+        return g !== 'completed' && g !== 'cancelled';
+      }).length;
+      const projects = store.projects.filter(
+        (p) => p.memberIds.includes(m.id) || p.leadId === m.id
+      ).length;
+      map.set(m.id, { open, completed, projects });
+    }
+    return map;
+  }, [store.members, store.projects, store.states, store.workItems]);
+
   const filteredMembers = useMemo(() => {
     const q = memberSearch.trim().toLowerCase();
     const list = store.members.filter((m) => {
@@ -379,6 +406,11 @@ export function WorkspaceSettingsView({
       return 3;
     };
     return [...list].sort((a, b) => {
+      if (memberSort === 'workload') {
+        const wDiff =
+          (memberWorkloadMap.get(b.id)?.open ?? 0) - (memberWorkloadMap.get(a.id)?.open ?? 0);
+        return wDiff !== 0 ? wDiff : a.name.localeCompare(b.name);
+      }
       if (memberSort === 'role') {
         const diff = getRoleRank(a.role) - getRoleRank(b.role);
         if (diff !== 0) return diff;
@@ -388,17 +420,109 @@ export function WorkspaceSettingsView({
       if (memberSort === 'email') return a.email.localeCompare(b.email);
       return a.name.localeCompare(b.name);
     });
-  }, [store.members, memberSearch, roleFilter, memberSort]);
+  }, [store.members, memberSearch, roleFilter, memberSort, memberWorkloadMap]);
 
   const filteredInvitations = useMemo(() => {
-    if (inviteFilter === 'all') return invitations;
-    return invitations.filter((i) => i.status === inviteFilter);
-  }, [invitations, inviteFilter]);
+    const q = inviteSearch.trim().toLowerCase();
+    return invitations.filter((i) => {
+      if (inviteFilter !== 'all' && i.status !== inviteFilter) return false;
+      if (!q) return true;
+      return (
+        i.email.toLowerCase().includes(q) ||
+        i.role.toLowerCase().includes(q) ||
+        (i.title || '').toLowerCase().includes(q)
+      );
+    });
+  }, [invitations, inviteFilter, inviteSearch]);
+
+  const allMembersSelected =
+    filteredMembers.length > 0 && filteredMembers.every((m) => selectedMemberIds.has(m.id));
+  const selectedMembersList = useMemo(
+    () => store.members.filter((m) => selectedMemberIds.has(m.id)),
+    [store.members, selectedMemberIds]
+  );
+
+  const toggleMemberSelectAll = () => {
+    if (allMembersSelected) setSelectedMemberIds(new Set());
+    else setSelectedMemberIds(new Set(filteredMembers.map((m) => m.id)));
+  };
+
+  const toggleMemberSelect = (id: string) => {
+    setSelectedMemberIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const exportMembersCsv = () => {
+    const rows = (selectedMembersList.length > 0 ? selectedMembersList : filteredMembers).map((m) => {
+      const wl = memberWorkloadMap.get(m.id) ?? { open: 0, completed: 0, projects: 0 };
+      return [m.name, m.email, m.role, m.title || '', String(wl.projects), String(wl.open), String(wl.completed)];
+    });
+    const csv = [
+      ['Name', 'Email', 'Role', 'Title', 'Projects', 'Open Items', 'Completed Items'],
+      ...rows,
+    ]
+      .map((line) => line.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(','))
+      .join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${store.workspace.slug || 'workspace'}-members.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    onNotify(`Exported ${rows.length} member${rows.length === 1 ? '' : 's'} to CSV.`);
+  };
+
+  const applyBulkRole = () => {
+    let changed = 0;
+    let skippedLastAdmin = false;
+    let remainingAdmins = adminCount;
+    for (const m of selectedMembersList) {
+      if (m.role === bulkRoleTarget) continue;
+      if (m.role === 'Admin' && bulkRoleTarget !== 'Admin' && remainingAdmins <= 1) {
+        skippedLastAdmin = true;
+        continue;
+      }
+      if (m.role === 'Admin' && bulkRoleTarget !== 'Admin') remainingAdmins -= 1;
+      if (m.role !== 'Admin' && bulkRoleTarget === 'Admin') remainingAdmins += 1;
+      onUpdateMember(m.id, { role: bulkRoleTarget });
+      changed += 1;
+    }
+    setSelectedMemberIds(new Set());
+    if (skippedLastAdmin) {
+      onNotify(`Updated ${changed} member${changed === 1 ? '' : 's'}. Kept at least one Admin.`);
+    } else if (changed > 0) {
+      onNotify(`Updated ${changed} member${changed === 1 ? '' : 's'} to ${bulkRoleTarget}.`);
+    }
+  };
+
+  const duplicateCustomRole = (role: CustomRole) => {
+    let candidate = `${role.name} Copy`;
+    let n = 2;
+    while (allRoles.some((r) => r.toLowerCase() === candidate.toLowerCase())) {
+      candidate = `${role.name} Copy ${n}`;
+      n += 1;
+    }
+    const clone: CustomRole = {
+      id: makeRoleId(),
+      name: candidate,
+      description: role.description,
+      permissions: { ...role.permissions },
+    };
+    onUpdateWorkspace({ customRoles: [...customRoles, clone] });
+    onNotify(`Duplicated role as "${candidate}".`);
+  };
 
   const openInviteDialog = () => {
     const initialRole: MemberRole = 'Member';
     const preview = buildInvitePreview('', initialRole, '');
+    setInviteBulkMode(false);
     setInviteEmail('');
+    setInviteBulkEmails('');
     setInviteRole(initialRole);
     setInviteTitle('');
     setInviteSendEmail(Boolean(emailStatus?.configured && (store.workspace.autoSendInviteEmail ?? true)));
@@ -446,6 +570,52 @@ export function WorkspaceSettingsView({
 
   const handleInviteSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const shouldSend = inviteSendEmail && Boolean(emailStatus?.configured);
+
+    if (inviteBulkMode) {
+      const tokens = Array.from(
+        new Set(
+          inviteBulkEmails
+            .split(/[\n,;]+/)
+            .map((v) => v.trim().toLowerCase())
+            .filter(Boolean)
+        )
+      );
+      if (tokens.length === 0) {
+        setInviteError('Paste at least one email address.');
+        return;
+      }
+      const invalid = tokens.find((email) => !isValidEmail(email));
+      if (invalid) {
+        setInviteError(`"${invalid}" is not a valid email address.`);
+        return;
+      }
+      const existingMemberSet = new Set(store.members.map((m) => m.email.toLowerCase()));
+      const pendingInviteSet = new Set(
+        invitations.filter((i) => i.status === 'pending').map((i) => i.email.toLowerCase())
+      );
+      const fresh = tokens.filter((email) => !existingMemberSet.has(email) && !pendingInviteSet.has(email));
+      if (fresh.length === 0) {
+        setInviteError('All entered emails already belong to members or pending invites.');
+        return;
+      }
+      for (const email of fresh) {
+        onInviteMember({
+          email,
+          role: inviteRole,
+          title: inviteTitle.trim(),
+          sendEmail: shouldSend,
+          customSubject: inviteEmailCustomized ? inviteEmailSubject.trim() : undefined,
+          customMessage: inviteEmailCustomized ? inviteEmailMessage.trim() : undefined,
+        });
+      }
+      if (fresh.length < tokens.length) {
+        onNotify(`Invited ${fresh.length} teammate${fresh.length === 1 ? '' : 's'} (skipped ${tokens.length - fresh.length} duplicates).`);
+      }
+      setInviteOpen(false);
+      return;
+    }
+
     const normalized = inviteEmail.trim().toLowerCase();
     if (!normalized) {
       setInviteError('Email address is required.');
@@ -463,7 +633,6 @@ export function WorkspaceSettingsView({
       setInviteError('A pending invitation already exists for this email.');
       return;
     }
-    const shouldSend = inviteSendEmail && Boolean(emailStatus?.configured);
     onInviteMember({
       email: normalized,
       role: inviteRole,
@@ -901,20 +1070,82 @@ export function WorkspaceSettingsView({
                   </Select>
                 </div>
 
-                <div className="w-36">
+                <div className="w-40">
                   <Select
                     aria-label="Sort members"
                     selectSize="sm"
                     value={memberSort}
-                    onChange={(e) => setMemberSort(e.target.value as 'name' | 'role' | 'email')}
+                    onChange={(e) =>
+                      setMemberSort(e.target.value as 'name' | 'role' | 'email' | 'workload')
+                    }
                   >
                     <option value="name">Sort: Name</option>
                     <option value="role">Sort: Role</option>
+                    <option value="workload">Sort: Workload</option>
                     <option value="email">Sort: Email</option>
                   </Select>
                 </div>
+
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  leftIcon={<Download className="h-3.5 w-3.5" />}
+                  onClick={exportMembersCsv}
+                >
+                  Export CSV
+                </Button>
               </div>
             </div>
+
+            {selectedMembersList.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-subtle)] px-3.5 py-2 text-[12px]">
+                <div className="flex items-center gap-2">
+                  <span className="font-mono font-medium text-[var(--fg-primary)] tabular-nums">
+                    {selectedMembersList.length} selected
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMemberIds(new Set())}
+                    className="text-[var(--fg-muted)] hover:text-[var(--fg-primary)]"
+                  >
+                    Clear
+                  </button>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <div className="w-32">
+                      <Select
+                        aria-label="Bulk role"
+                        selectSize="sm"
+                        value={bulkRoleTarget}
+                        onChange={(e) => setBulkRoleTarget(e.target.value as MemberRole)}
+                      >
+                        {allRoles.map((r) => (
+                          <option key={r} value={r}>
+                            {r}
+                          </option>
+                        ))}
+                      </Select>
+                    </div>
+                    <Button variant="secondary" size="xs" onClick={applyBulkRole}>
+                      Set role
+                    </Button>
+                  </div>
+                  <Button
+                    variant="primary"
+                    size="xs"
+                    leftIcon={<Mail className="h-3.5 w-3.5" />}
+                    onClick={() => {
+                      const emails = selectedMembersList.slice(0, 10).map((m) => m.email).join(', ');
+                      handleQuickEmail(emails);
+                      setSelectedMemberIds(new Set());
+                    }}
+                  >
+                    Email selected
+                  </Button>
+                </div>
+              </div>
+            )}
 
             {filteredMembers.length === 0 ? (
               <EmptyState
@@ -937,11 +1168,26 @@ export function WorkspaceSettingsView({
             ) : (
               <Card className="overflow-hidden">
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[640px] border-collapse text-left text-[13px]">
+                  <table className="w-full min-w-[760px] border-collapse text-left text-[13px]">
                     <thead className="border-b border-[var(--border)] bg-[var(--bg-subtle)] text-[11px] font-medium text-[var(--fg-muted)]">
                       <tr>
+                        <th className="w-10 pl-4 pr-1 py-2.5">
+                          <button
+                            type="button"
+                            onClick={toggleMemberSelectAll}
+                            aria-label={allMembersSelected ? 'Deselect all members' : 'Select all members'}
+                            className="flex h-5 w-5 items-center justify-center rounded text-[var(--fg-muted)] hover:text-[var(--fg-primary)]"
+                          >
+                            {allMembersSelected ? (
+                              <CheckSquare className="h-3.5 w-3.5 text-[var(--fg-primary)]" />
+                            ) : (
+                              <Square className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        </th>
                         <th className="px-4 py-2.5">Member</th>
                         <th className="px-4 py-2.5">Title</th>
+                        <th className="w-28 px-4 py-2.5 text-right">Workload</th>
                         <th className="w-36 px-4 py-2.5">Role</th>
                         <th className="w-24 px-4 py-2.5 text-right">Actions</th>
                       </tr>
@@ -950,16 +1196,38 @@ export function WorkspaceSettingsView({
                       {filteredMembers.map((m) => {
                         const removeCheck = canRemoveMember(m);
                         const isLastAdmin = m.role === 'Admin' && adminCount <= 1;
+                        const isChecked = selectedMemberIds.has(m.id);
+                        const wl = memberWorkloadMap.get(m.id) ?? { open: 0, completed: 0, projects: 0 };
                         return (
                           <tr
                             key={m.id}
-                            className="transition-colors hover:bg-[var(--bg-hover)]"
+                            className={`transition-colors ${
+                              isChecked ? 'bg-[var(--bg-subtle)]' : 'hover:bg-[var(--bg-hover)]'
+                            }`}
                           >
+                            <td className="pl-4 pr-1 py-3">
+                              <button
+                                type="button"
+                                onClick={() => toggleMemberSelect(m.id)}
+                                aria-label={isChecked ? `Deselect ${m.name}` : `Select ${m.name}`}
+                                className="flex h-5 w-5 items-center justify-center rounded text-[var(--fg-muted)] hover:text-[var(--fg-primary)]"
+                              >
+                                {isChecked ? (
+                                  <CheckSquare className="h-3.5 w-3.5 text-[var(--fg-primary)]" />
+                                ) : (
+                                  <Square className="h-3.5 w-3.5" />
+                                )}
+                              </button>
+                            </td>
                             <td className="px-4 py-3">
-                              <div className="flex items-center gap-3">
+                              <button
+                                type="button"
+                                onClick={() => setInspectingMember(m)}
+                                className="flex items-center gap-3 text-left"
+                              >
                                 <MemberAvatar member={m} size="sm" />
                                 <div className="min-w-0">
-                                  <div className="flex items-center gap-1.5 font-medium text-[var(--fg-primary)]">
+                                  <div className="flex items-center gap-1.5 font-medium text-[var(--fg-primary)] hover:underline">
                                     <span className="truncate">{m.name}</span>
                                     {m.id === store.workspace.currentUserId && (
                                       <span className="text-[11px] font-normal text-[var(--fg-muted)]">
@@ -971,10 +1239,15 @@ export function WorkspaceSettingsView({
                                     {m.email}
                                   </div>
                                 </div>
-                              </div>
+                              </button>
                             </td>
                             <td className="px-4 py-3 text-[12px] text-[var(--fg-secondary)]">
                               {m.title || '—'}
+                            </td>
+                            <td className="px-4 py-3 text-right font-mono text-[11.5px] text-[var(--fg-secondary)] tabular-nums">
+                              <span>{wl.open} open</span>
+                              <span className="mx-1 text-[var(--fg-muted)]">·</span>
+                              <span className="text-[var(--fg-muted)]">{wl.projects}p</span>
                             </td>
                             <td className="px-4 py-3">
                               <Select
@@ -1045,17 +1318,40 @@ export function WorkspaceSettingsView({
         {tab === 'invitations' && (
           <div className="space-y-4">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <SegmentedControl<'all' | Invitation['status']>
-                ariaLabel="Filter invitations by status"
-                value={inviteFilter}
-                onChange={setInviteFilter}
-                items={[
-                  { key: 'all', label: 'All' },
-                  { key: 'pending', label: 'Pending' },
-                  { key: 'accepted', label: 'Accepted' },
-                  { key: 'revoked', label: 'Revoked' },
-                ]}
-              />
+              <div className="flex flex-wrap items-center gap-2">
+                <SegmentedControl<'all' | Invitation['status']>
+                  ariaLabel="Filter invitations by status"
+                  value={inviteFilter}
+                  onChange={setInviteFilter}
+                  items={[
+                    { key: 'all', label: 'All' },
+                    { key: 'pending', label: 'Pending' },
+                    { key: 'accepted', label: 'Accepted' },
+                    { key: 'revoked', label: 'Revoked' },
+                  ]}
+                />
+                <div className="relative w-52">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--fg-muted)]" />
+                  <input
+                    type="text"
+                    value={inviteSearch}
+                    onChange={(e) => setInviteSearch(e.target.value)}
+                    placeholder="Search invitations..."
+                    aria-label="Search invitations"
+                    className="h-8 w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] pl-8 pr-7 text-[12px] text-[var(--fg-primary)] placeholder:text-[var(--fg-placeholder)] focus:border-[var(--border-focus)] focus:outline-none"
+                  />
+                  {inviteSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setInviteSearch('')}
+                      aria-label="Clear invitation search"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--fg-muted)] hover:text-[var(--fg-primary)]"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+              </div>
 
               <Button variant="secondary" size="sm" onClick={openInviteDialog}>
                 New invitation
@@ -1242,9 +1538,16 @@ export function WorkspaceSettingsView({
                           {role}
                         </h3>
                       </div>
-                      <span className="font-mono text-[11px] text-[var(--fg-muted)] tabular-nums">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRoleFilter(role);
+                          setTab('members');
+                        }}
+                        className="font-mono text-[11px] text-[var(--fg-muted)] tabular-nums hover:text-[var(--fg-primary)] hover:underline"
+                      >
                         {count} {count === 1 ? 'member' : 'members'}
-                      </span>
+                      </button>
                     </div>
                     <p className="mt-2 text-[12px] leading-relaxed text-[var(--fg-secondary)]">
                       {BUILTIN_ROLE_DESCRIPTIONS[role]}
@@ -1256,6 +1559,7 @@ export function WorkspaceSettingsView({
 
               {customRoles.map((role) => {
                 const count = store.members.filter((m) => m.role === role.name).length;
+                const enabledPerms = Object.values(role.permissions).filter(Boolean).length;
                 return (
                   <Card key={role.id} className="flex flex-col justify-between p-4">
                     <div>
@@ -1266,17 +1570,33 @@ export function WorkspaceSettingsView({
                             {role.name}
                           </h3>
                         </div>
-                        <span className="shrink-0 font-mono text-[11px] text-[var(--fg-muted)] tabular-nums">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRoleFilter(role.name);
+                            setTab('members');
+                          }}
+                          className="shrink-0 font-mono text-[11px] text-[var(--fg-muted)] tabular-nums hover:text-[var(--fg-primary)] hover:underline"
+                        >
                           {count} {count === 1 ? 'member' : 'members'}
-                        </span>
+                        </button>
                       </div>
                       <p className="mt-2 text-[12px] leading-relaxed text-[var(--fg-secondary)]">
                         {role.description || 'Custom workspace role.'}
                       </p>
                     </div>
                     <div className="mt-3 flex items-center justify-between border-t border-[var(--border)] pt-2.5">
-                      <span className="text-[11px] text-[var(--fg-muted)]">Custom role</span>
+                      <span className="font-mono text-[11px] text-[var(--fg-muted)] tabular-nums">
+                        {enabledPerms}/5 permissions
+                      </span>
                       <div className="flex items-center gap-1">
+                        <IconButton
+                          label={`Duplicate role ${role.name}`}
+                          size="sm"
+                          onClick={() => duplicateCustomRole(role)}
+                        >
+                          <Copy className="h-3.5 w-3.5" />
+                        </IconButton>
                         <IconButton
                           label={`Edit role ${role.name}`}
                           size="sm"
@@ -1329,7 +1649,7 @@ export function WorkspaceSettingsView({
                         <tr className="bg-[var(--bg-subtle)]/50">
                           <td
                             colSpan={4 + customRoles.length}
-                            className="px-5 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--fg-muted)]"
+                            className="px-5 py-1.5 text-[11.5px] font-medium text-[var(--fg-secondary)]"
                           >
                             {category}
                           </td>
@@ -1616,26 +1936,64 @@ export function WorkspaceSettingsView({
         }
       >
         <div className="space-y-4">
-          <Field label="Email address" htmlFor="inv-email" error={inviteError}>
-            <Input
-              id="inv-email"
-              autoFocus
-              type="email"
-              hasError={!!inviteError}
-              value={inviteEmail}
-              onChange={(e) => {
-                const nextEmail = e.target.value;
-                setInviteEmail(nextEmail);
-                if (inviteError) setInviteError('');
-                if (!inviteEmailCustomized) {
-                  const preview = buildInvitePreview(nextEmail, inviteRole, inviteTitle);
-                  setInviteEmailSubject(preview.subject);
-                  setInviteEmailMessage(preview.message);
-                }
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[12px] font-medium text-[var(--fg-secondary)]">
+              {inviteBulkMode ? 'Multiple email addresses' : 'Email address'}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setInviteBulkMode((prev) => !prev);
+                setInviteError('');
               }}
-              placeholder="teammate@company.com"
-            />
-          </Field>
+              className="text-[11.5px] font-medium text-[var(--fg-secondary)] underline underline-offset-2 hover:text-[var(--fg-primary)]"
+            >
+              {inviteBulkMode ? 'Single invite' : 'Bulk invite'}
+            </button>
+          </div>
+
+          {inviteBulkMode ? (
+            <Field
+              label=""
+              htmlFor="inv-bulk-emails"
+              error={inviteError}
+              hint="Paste one email per line, or separate with commas."
+            >
+              <Textarea
+                id="inv-bulk-emails"
+                autoFocus
+                rows={4}
+                hasError={!!inviteError}
+                value={inviteBulkEmails}
+                onChange={(e) => {
+                  setInviteBulkEmails(e.target.value);
+                  if (inviteError) setInviteError('');
+                }}
+                placeholder={'alex@company.com\njamie@company.com'}
+              />
+            </Field>
+          ) : (
+            <Field label="" htmlFor="inv-email" error={inviteError}>
+              <Input
+                id="inv-email"
+                autoFocus
+                type="email"
+                hasError={!!inviteError}
+                value={inviteEmail}
+                onChange={(e) => {
+                  const nextEmail = e.target.value;
+                  setInviteEmail(nextEmail);
+                  if (inviteError) setInviteError('');
+                  if (!inviteEmailCustomized) {
+                    const preview = buildInvitePreview(nextEmail, inviteRole, inviteTitle);
+                    setInviteEmailSubject(preview.subject);
+                    setInviteEmailMessage(preview.message);
+                  }
+                }}
+                placeholder="teammate@company.com"
+              />
+            </Field>
+          )}
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
@@ -2049,6 +2407,130 @@ export function WorkspaceSettingsView({
             </Field>
           </div>
         </div>
+      </Dialog>
+
+      {/* Inspect Member Profile Dialog */}
+      <Dialog
+        open={!!inspectingMember}
+        onClose={() => setInspectingMember(null)}
+        title={inspectingMember?.name || 'Member profile'}
+        description={
+          inspectingMember
+            ? `${inspectingMember.email} · ${inspectingMember.title || inspectingMember.role}`
+            : undefined
+        }
+        size="md"
+        footer={
+          inspectingMember ? (
+            <div className="flex w-full items-center justify-between gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                leftIcon={<Mail className="h-3.5 w-3.5" />}
+                onClick={() => {
+                  const email = inspectingMember.email;
+                  setInspectingMember(null);
+                  handleQuickEmail(email);
+                }}
+              >
+                Send email
+              </Button>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    const m = inspectingMember;
+                    setInspectingMember(null);
+                    openEditMember(m);
+                  }}
+                >
+                  Edit profile
+                </Button>
+                <Button variant="primary" size="sm" onClick={() => setInspectingMember(null)}>
+                  Done
+                </Button>
+              </div>
+            </div>
+          ) : undefined
+        }
+      >
+        {inspectingMember && (() => {
+          const wl = memberWorkloadMap.get(inspectingMember.id) ?? { open: 0, completed: 0, projects: 0 };
+          const memberProjects = store.projects.filter(
+            (p) => p.memberIds.includes(inspectingMember.id) || p.leadId === inspectingMember.id
+          );
+          const openItems = store.workItems
+            .filter((w) => w.assigneeIds.includes(inspectingMember.id))
+            .slice(0, 6);
+          return (
+            <div className="space-y-5">
+              <div className="grid grid-cols-3 divide-x divide-[var(--border)] rounded-lg border border-[var(--border)] bg-[var(--bg-subtle)] text-center">
+                <div className="py-3">
+                  <div className="font-mono text-[20px] font-semibold text-[var(--fg-primary)] tabular-nums">
+                    {wl.open}
+                  </div>
+                  <div className="text-[11px] text-[var(--fg-muted)]">Open items</div>
+                </div>
+                <div className="py-3">
+                  <div className="font-mono text-[20px] font-semibold text-[var(--fg-primary)] tabular-nums">
+                    {wl.completed}
+                  </div>
+                  <div className="text-[11px] text-[var(--fg-muted)]">Completed</div>
+                </div>
+                <div className="py-3">
+                  <div className="font-mono text-[20px] font-semibold text-[var(--fg-primary)] tabular-nums">
+                    {wl.projects}
+                  </div>
+                  <div className="text-[11px] text-[var(--fg-muted)]">Projects</div>
+                </div>
+              </div>
+
+              <div>
+                <div className="mb-2 text-[12px] font-medium text-[var(--fg-secondary)]">
+                  Assigned projects
+                </div>
+                {memberProjects.length === 0 ? (
+                  <p className="text-[12px] text-[var(--fg-muted)]">Not assigned to any projects yet.</p>
+                ) : (
+                  <div className="divide-y divide-[var(--border)] rounded-md border border-[var(--border)]">
+                    {memberProjects.map((p) => (
+                      <div key={p.id} className="flex items-center justify-between px-3 py-2 text-[12.5px]">
+                        <span className="font-medium text-[var(--fg-primary)]">{p.name}</span>
+                        <span className="font-mono text-[11px] text-[var(--fg-muted)]">
+                          {p.leadId === inspectingMember.id ? 'Lead' : 'Member'} · {p.identifier}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <div className="mb-2 text-[12px] font-medium text-[var(--fg-secondary)]">
+                  Recent work items
+                </div>
+                {openItems.length === 0 ? (
+                  <p className="text-[12px] text-[var(--fg-muted)]">No assigned work items.</p>
+                ) : (
+                  <div className="divide-y divide-[var(--border)] rounded-md border border-[var(--border)]">
+                    {openItems.map((item) => {
+                      const proj = store.projects.find((p) => p.id === item.projectId);
+                      return (
+                        <div key={item.id} className="flex items-center justify-between gap-3 px-3 py-2 text-[12px]">
+                          <span className="min-w-0 truncate text-[var(--fg-primary)]">{item.title}</span>
+                          <span className="shrink-0 font-mono text-[11px] text-[var(--fg-muted)] tabular-nums">
+                            {proj ? `${proj.identifier}-${item.sequenceId}` : item.sequenceId}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })()}
       </Dialog>
 
       {/* Remove Member Confirm */}
