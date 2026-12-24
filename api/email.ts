@@ -47,7 +47,7 @@ export default async function handler(req: NodeReq, res: ServerResponse): Promis
 
   switch (route) {
     case 'status':
-      handleEmailStatus(req, res);
+      await handleEmailStatus(req, res);
       return;
     case 'send':
       await handleSendEmail(req, res, allowedOrigins);

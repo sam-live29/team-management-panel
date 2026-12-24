@@ -2,7 +2,12 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { getAppUrl, getAuthenticatedUser } from './authCore.js';
+import {
+  getAppUrl,
+  getAuthenticatedUserAsync,
+  getClientIp,
+  isAllowedOrigin,
+} from './authCore.js';
 
 const RESEND_EMAILS_URL = 'https://api.resend.com/emails';
 const MAX_BODY_BYTES = 64 * 1024;
@@ -10,7 +15,9 @@ const MAX_RECIPIENTS = 10;
 const MAX_SUBJECT_LENGTH = 200;
 const MAX_MESSAGE_LENGTH = 10000;
 const MAX_SENDS_PER_HOUR = 25;
+const MAX_SENDS_PER_IP_HOUR = 40;
 const HOUR_MS = 60 * 60 * 1000;
+const HOSTNAME_RE = /^[a-z0-9.-]+(?::\d{1,5})?$/i;
 const DEFAULT_DATA_DIR = path.resolve(process.cwd(), 'data');
 const PREFS_FILE = path.resolve(DEFAULT_DATA_DIR, 'email-preferences.json');
 
@@ -170,12 +177,37 @@ function setServerEmailPref(input: {
 }
 
 function getBaseOriginForReq(req: NodeReq): string {
+  // Prefer configured canonical origins so forged X-Forwarded-Host headers cannot poison unsubscribe links.
   const configured = (process.env['APP_URL'] || '').trim();
-  if (configured) return configured.replace(/\/+$/, '');
-  const proto = getHeader(req, 'x-forwarded-proto') || (req.secure ? 'https' : 'http');
-  const host = getHeader(req, 'x-forwarded-host') || getHeader(req, 'host') || '';
-  if (host) {
-    return `${proto.split(',')[0].trim()}://${host.split(',')[0].trim()}`;
+  if (configured) {
+    try {
+      return new URL(configured).origin;
+    } catch {
+      // fall through
+    }
+  }
+  const vercelProd = (process.env['VERCEL_PROJECT_PRODUCTION_URL'] || '')
+    .trim()
+    .replace(/^https?:\/\//, '')
+    .replace(/\/+$/, '');
+  if (vercelProd && HOSTNAME_RE.test(vercelProd)) {
+    return `https://${vercelProd}`;
+  }
+  const vercelHost = (process.env['VERCEL_URL'] || '')
+    .trim()
+    .replace(/^https?:\/\//, '')
+    .replace(/\/+$/, '');
+  if (vercelHost && HOSTNAME_RE.test(vercelHost)) {
+    return `https://${vercelHost}`;
+  }
+  const host = (getHeader(req, 'host') || '').trim();
+  if (host && HOSTNAME_RE.test(host)) {
+    const rawProto = (getHeader(req, 'x-forwarded-proto') || (req.secure ? 'https' : 'http'))
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    const proto = rawProto === 'https' ? 'https' : 'http';
+    return `${proto}://${host}`;
   }
   return getAppUrl();
 }
@@ -198,37 +230,6 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
   res.end(payload);
-}
-
-function getExpectedOrigin(): string {
-  try {
-    return new URL(getAppUrl()).origin;
-  } catch {
-    return 'http://localhost:3000';
-  }
-}
-
-function isAllowedOrigin(req: NodeReq, allowedOrigins: string[]): boolean {
-  const origin = getHeader(req, 'origin');
-  if (!origin) return false;
-  const normalized = origin.replace(/\/+$/, '');
-  const expected = getExpectedOrigin();
-  const host = getHeader(req, 'x-forwarded-host') || getHeader(req, 'host') || '';
-  const sameHost =
-    Boolean(host) && (normalized === `http://${host}` || normalized === `https://${host}`);
-  const vercelProd = (process.env['VERCEL_PROJECT_PRODUCTION_URL'] || '')
-    .trim()
-    .replace(/^https?:\/\//, '')
-    .replace(/\/+$/, '');
-  const vercelPreview = (process.env['VERCEL_URL'] || '')
-    .trim()
-    .replace(/^https?:\/\//, '')
-    .replace(/\/+$/, '');
-  const matchesVercel =
-    (Boolean(vercelProd) && normalized === `https://${vercelProd}`) ||
-    (Boolean(vercelPreview) && normalized === `https://${vercelPreview}`);
-
-  return normalized === expected || sameHost || matchesVercel || allowedOrigins.includes(normalized);
 }
 
 async function readJsonBody(req: NodeReq): Promise<Record<string, unknown>> {
@@ -284,7 +285,7 @@ function extractBareEmail(fromValue: string): string {
 }
 
 function sanitizeHeaderValue(value: string, maxLen: number): string {
-  return value.replace(/[\r\n\0]+/g, ' ').trim().slice(0, maxLen);
+  return value.replace(/[\r\n\0<>"]+/g, ' ').trim().slice(0, maxLen);
 }
 
 function isValidEmail(email: string): boolean {
@@ -326,15 +327,15 @@ function parseRecipients(raw: unknown): string[] {
   return valid;
 }
 
-function checkRateLimit(senderEmail: string): boolean {
+function checkRateLimit(bucketKey: string, maxPerHour = MAX_SENDS_PER_HOUR): boolean {
   const now = Date.now();
-  const prev = (sendHistory.get(senderEmail) ?? []).filter((ts: number) => now - ts < HOUR_MS);
-  if (prev.length >= MAX_SENDS_PER_HOUR) {
-    sendHistory.set(senderEmail, prev);
+  const prev = (sendHistory.get(bucketKey) ?? []).filter((ts: number) => now - ts < HOUR_MS);
+  if (prev.length >= maxPerHour) {
+    sendHistory.set(bucketKey, prev);
     return false;
   }
   prev.push(now);
-  sendHistory.set(senderEmail, prev);
+  sendHistory.set(bucketKey, prev);
   if (sendHistory.size > 500) {
     for (const [key, list] of sendHistory.entries()) {
       const fresh = list.filter((ts: number) => now - ts < HOUR_MS);
@@ -384,13 +385,13 @@ function buildEmailHtml(
 </html>`;
 }
 
-export function handleEmailStatus(req: NodeReq, res: ServerResponse): void {
+export async function handleEmailStatus(req: NodeReq, res: ServerResponse): Promise<void> {
   if (req.method !== 'GET') {
     sendJson(res, 405, { error: 'Method not allowed.' });
     return;
   }
 
-  const user = getAuthenticatedUser(req);
+  const user = await getAuthenticatedUserAsync(req);
   if (!user) {
     sendJson(res, 401, { error: 'Authentication required.' });
     return;
@@ -423,7 +424,7 @@ export async function handleSendEmail(
     return;
   }
 
-  const user = getAuthenticatedUser(req);
+  const user = await getAuthenticatedUserAsync(req);
   if (!user) {
     sendJson(res, 401, { error: 'Authentication required.' });
     return;
@@ -435,7 +436,8 @@ export async function handleSendEmail(
     return;
   }
 
-  if (!checkRateLimit(user.email)) {
+  const ip = getClientIp(req);
+  if (!checkRateLimit(`user:${user.email}`, MAX_SENDS_PER_HOUR) || !checkRateLimit(`ip:${ip}`, MAX_SENDS_PER_IP_HOUR)) {
     sendJson(res, 429, { error: 'Email rate limit reached. Try again later.' });
     return;
   }
@@ -446,21 +448,23 @@ export async function handleSendEmail(
     sendJson(res, 400, { error: 'Enter at least one valid recipient email address.' });
     return;
   }
-  const ccRecipients = body['cc'] ? parseRecipients(body['cc']) : [];
-  if (body['cc'] && Array.isArray(body['cc']) && body['cc'].length > 0 && ccRecipients.length === 0) {
+  const hasCcInput =
+    (typeof body['cc'] === 'string' && body['cc'].trim().length > 0) ||
+    (Array.isArray(body['cc']) && body['cc'].some((v) => typeof v === 'string' && v.trim().length > 0));
+  const ccRecipients = hasCcInput ? parseRecipients(body['cc']) : [];
+  if (hasCcInput && ccRecipients.length === 0) {
     sendJson(res, 400, { error: 'One or more CC email addresses are invalid.' });
     return;
   }
-  const bccRecipients = body['bcc'] ? parseRecipients(body['bcc']) : [];
-  if (
-    body['bcc'] &&
-    Array.isArray(body['bcc']) &&
-    body['bcc'].length > 0 &&
-    bccRecipients.length === 0
-  ) {
+  const hasBccInput =
+    (typeof body['bcc'] === 'string' && body['bcc'].trim().length > 0) ||
+    (Array.isArray(body['bcc']) && body['bcc'].some((v) => typeof v === 'string' && v.trim().length > 0));
+  const bccRecipients = hasBccInput ? parseRecipients(body['bcc']) : [];
+  if (hasBccInput && bccRecipients.length === 0) {
     sendJson(res, 400, { error: 'One or more BCC email addresses are invalid.' });
     return;
   }
+  const allTargets = Array.from(new Set([...recipients, ...ccRecipients, ...bccRecipients]));
   if (recipients.length + ccRecipients.length + bccRecipients.length > MAX_RECIPIENTS) {
     sendJson(res, 400, {
       error: `You can send to at most ${MAX_RECIPIENTS} total recipients (To, CC, BCC) at once.`,
@@ -490,16 +494,15 @@ export async function handleSendEmail(
 
   loadEmailPrefsOnce();
   const includeUnsubscribe = body['includeUnsubscribe'] !== false;
-  if (includeUnsubscribe) {
-    const unsubscribedTargets = recipients.filter(
-      (email) => emailPrefsMap.get(email)?.status === 'unsubscribed'
-    );
-    if (unsubscribedTargets.length > 0) {
-      sendJson(res, 400, {
-        error: `Cannot send to unsubscribed address(es): ${unsubscribedTargets.join(', ')}. They must opt back in first under EU GDPR/ePrivacy rules.`,
-      });
-      return;
-    }
+  // Enforce GDPR/ePrivacy suppression across To, CC, and BCC recipients alike.
+  const unsubscribedTargets = allTargets.filter(
+    (email) => emailPrefsMap.get(email)?.status === 'unsubscribed'
+  );
+  if (includeUnsubscribe && unsubscribedTargets.length > 0) {
+    sendJson(res, 400, {
+      error: `Cannot send to unsubscribed address(es): ${unsubscribedTargets.join(', ')}. They must opt back in first under EU GDPR/ePrivacy rules.`,
+    });
+    return;
   }
 
   const rawFromName = typeof body['fromName'] === 'string' ? body['fromName'] : '';
@@ -663,6 +666,18 @@ function toStringArray(value: unknown): string[] {
   return [];
 }
 
+function isOtpVerificationEmail(record: { subject: string; text: string }): boolean {
+  const subject = record.subject.toLowerCase();
+  const body = record.text.toLowerCase();
+  if (subject.includes('verification code') || subject.includes('one-time')) {
+    return true;
+  }
+  if (body.includes('enter this 6-digit code to sign in')) {
+    return true;
+  }
+  return false;
+}
+
 function mapResendMessage(raw: Record<string, unknown>, direction: 'sent' | 'received'): EmailMessageRecord | null {
   const id = typeof raw['id'] === 'string' ? raw['id'].trim() : '';
   if (!id || !RESEND_ID_RE.test(id)) return null;
@@ -674,6 +689,10 @@ function mapResendMessage(raw: Record<string, unknown>, direction: 'sent' | 'rec
   const rawText = typeof raw['text'] === 'string' ? raw['text'].trim() : '';
   const rawHtml = typeof raw['html'] === 'string' ? raw['html'] : '';
   const text = rawText || (rawHtml ? htmlToPlainText(rawHtml) : '');
+  // Never expose authentication OTP emails via the shared email history API.
+  if (isOtpVerificationEmail({ subject, text })) {
+    return null;
+  }
   const snippet = text.replace(/\s+/g, ' ').slice(0, 140);
   const createdAt =
     typeof raw['created_at'] === 'string' && raw['created_at']
@@ -717,7 +736,7 @@ export async function handleEmailMessages(req: NodeReq, res: ServerResponse): Pr
     return;
   }
 
-  const user = getAuthenticatedUser(req);
+  const user = await getAuthenticatedUserAsync(req);
   if (!user) {
     sendJson(res, 401, { error: 'Authentication required.' });
     return;
@@ -1049,7 +1068,7 @@ export async function handleEmailPreferences(
   allowedOrigins: string[] = []
 ): Promise<void> {
   loadEmailPrefsOnce();
-  const user = getAuthenticatedUser(req);
+  const user = await getAuthenticatedUserAsync(req);
   if (!user) {
     sendJson(res, 401, { error: 'Authentication required.' });
     return;

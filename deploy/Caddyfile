@@ -6,9 +6,9 @@
 
 	# Block hidden dotfiles/directories, backend configs, rules, keys, and backups
 	@blocked {
-		path */.* .* /data/* /server/* /dist-server/* /supabase/* /deploy/* /docs/*
+		path */.* .* /data/* /server/* /src/* /node_modules/* /dist-server/* /supabase/* /deploy/* /docs/*
 		path *.rules *.env *.pem *.key *.p12 *.pfx *.crt *.cer *.sql *.sqlite *.sqlite3 *.db *.dump *.bak *.old *.orig *.tmp *.log *.map *.sh *.yml *.yaml *.toml *.ini *.conf
-		path /firebase-applet-config.json /firebase-blueprint.json /firebase.json /security_spec.md /Dockerfile /docker-compose.yml /package.json /package-lock.json /tsconfig.json
+		path /firebase-applet-config.json /firebase-blueprint.json /firebase.json /security_spec.md /Dockerfile /docker-compose.yml /docker-compose.yaml /package.json /package-lock.json /bun.lock /bun.lockb /yarn.lock /pnpm-lock.yaml /tsconfig.json /vite.config.ts /server.ts /vercel.json /AGENTS.md /SECURITY.md /README.md
 	}
 	respond @blocked 404
 

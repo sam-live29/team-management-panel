@@ -126,8 +126,8 @@ See **[docs/SELF_HOSTING.md](docs/SELF_HOSTING.md)** for full instructions inclu
 
 | Variable | Required | Description |
 | --- | --- | --- |
-| `ADMIN_EMAIL` | Yes | Email allowed to log in as the initial Admin (comma-separated supported) |
-| `ADMIN_PASSWORD` | Optional | Initial password (min 8 chars). Or sign in via Email OTP first |
+| `ADMIN_EMAIL` | Yes | Email allowed to log in as the initial Admin (comma, semicolon, or space-separated supported) |
+| `ADMIN_PASSWORD` | Optional | Admin password (min 8 chars). Authoritative for `ADMIN_EMAIL` — overrides any saved hash so rotating it in Vercel works immediately after redeploying |
 | `ALLOWED_EMAILS` | Optional | Additional comma-separated emails allowed before adding them in the UI |
 | `SESSION_SECRET` | Recommended | Random 32+ char secret used to sign session & OTP cookies |
 | `API_SECRET` | Recommended | Random 32+ char Bearer token for programmatic API access |
@@ -135,11 +135,11 @@ See **[docs/SELF_HOSTING.md](docs/SELF_HOSTING.md)** for full instructions inclu
 | `RESEND_FROM_EMAIL` | Recommended | Verified sender address, e.g. `Team <noreply@yourdomain.com>` |
 | `SUPABASE_URL` | For Supabase | Your Supabase project URL (`https://xxxx.supabase.co`) |
 | `SUPABASE_SECRET_KEY` | For Supabase | Supabase secret / service role key (**server-side only**, never `VITE_*`) |
-| `VITE_FIREBASE_*` | For Firebase | Optional public Firebase web config for Google Sign-In & Firestore sync |
-| `APP_URL` | Recommended | Production URL (e.g. `https://app.yourdomain.com`) |
+| `VITE_FIREBASE_*` | For Firebase | Optional public Firebase web config for Google Sign-In & Firestore sync (enforce strict Firestore rules) |
+| `APP_URL` | Recommended | Canonical production URL (e.g. `https://app.yourdomain.com`) for origin checks & unsubscribe links |
 
-3. If using Supabase, run **[supabase/schema.sql](supabase/schema.sql)** once in **Supabase → SQL Editor**.
-4. Redeploy on Vercel.
+3. If using Supabase, run **[supabase/schema.sql](supabase/schema.sql)** once in **Supabase → SQL Editor** (enables RLS and revokes `anon`/`authenticated` table privileges).
+4. **Redeploy** on Vercel after adding or changing any environment variables (especially `ADMIN_EMAIL` and `ADMIN_PASSWORD`).
 
 ---
 

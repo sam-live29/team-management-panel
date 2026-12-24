@@ -47,7 +47,7 @@
       "destination": "/api/email?__route=:path*"
     },
     {
-      "source": "/((?!api/|assets/|\\.|data/|server/|supabase/|deploy/|docs/|.*\\.(?:env|rules|pem|key|p12|pfx|crt|cer|sql|sqlite|sqlite3|db|dump|bak|old|orig|tmp|log|map|sh|ya?ml|toml|ini|conf|ts|tsx)$).*)",
+      "source": "/((?!api/|assets/|\\.|data/|server/|src/|node_modules/|dist-server/|supabase/|deploy/|docs/|package\\.json$|package-lock\\.json$|bun\\.lockb?$|yarn\\.lock$|pnpm-lock\\.yaml$|tsconfig\\.json$|vite\\.config\\.ts$|server\\.ts$|vercel\\.json$|Dockerfile$|docker-compose\\.ya?ml$|README\\.md$|SECURITY\\.md$|AGENTS\\.md$|CONTRIBUTING\\.md$|CHANGELOG\\.md$|LICENSE$|.*\\.(?:env|rules|pem|key|p12|pfx|crt|cer|sql|sqlite|sqlite3|db|dump|bak|old|orig|tmp|log|map|sh|ya?ml|toml|ini|conf|ts|tsx)$).*)",
       "destination": "/index.html"
     }
   ]

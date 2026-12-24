@@ -23,3 +23,7 @@ create table if not exists public.app_users (
 
 alter table public.app_users add column if not exists password_hash text;
 alter table public.app_users enable row level security;
+
+revoke all on table public.workspace_store from anon, authenticated;
+revoke all on table public.app_users from anon, authenticated;
+

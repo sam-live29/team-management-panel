@@ -64,6 +64,10 @@ To enable invite/email sending and one-time sign-in codes, set `RESEND_API_KEY` 
 
 ## 6. Security Checklist
 
+- Always set both `ADMIN_EMAIL` and a strong `ADMIN_PASSWORD` (if using password login); `ADMIN_PASSWORD` overrides any previously saved hash for `ADMIN_EMAIL` so rotating it immediately locks out the old password.
+- Pin `APP_URL` to your exact HTTPS domain so origin validation and email unsubscribe links cannot rely on forwarded host headers.
+- If using Supabase, run the latest `supabase/schema.sql` to enable RLS and revoke `anon`/`authenticated` table privileges, and disable public signups in Supabase Auth if not needed.
+- If using Firebase, lock down Firestore Security Rules (`request.auth != null && request.auth.token.email_verified == true` with owner/allowlist checks) and restrict Authentication → Authorized domains.
 - Use HTTPS in production so session cookies are always transmitted over TLS.
 - Keep `.env`, private keys, Firebase rules/config, and database dumps out of git and public mirrors.
 - Run behind Caddy, Nginx, or a cloud load balancer; do not expose port `3000` directly.

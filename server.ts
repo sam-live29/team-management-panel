@@ -4,8 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import express, { NextFunction, Request, Response } from 'express';
-import { createSeedState } from './src/data/seedData';
-import type { PlaneStoreState, Project, ProjectState, WorkItem } from './src/types/plane';
+import type { Project, ProjectState, WorkItem } from './src/types/plane';
 import { getNextSequenceId } from './src/utils/planeLogic';
 import { createSupabaseServerClient } from './src/utils/supabase.server';
 import { registerCustomAuthRoutes } from './server/auth.js';
@@ -21,6 +20,8 @@ import {
   handleResetStore,
   handleStoreRequest,
   isAuthorizedRequest,
+  loadWorkspaceStore,
+  saveWorkspaceStore,
 } from './server/storeCore.js';
 
 dotenv.config();
@@ -34,78 +35,16 @@ const NODE_ENV = process.env.NODE_ENV || 'development';
 const IS_PROD = NODE_ENV === 'production';
 const API_ONLY = process.env.API_ONLY === 'true';
 
-const DEFAULT_DATA_DIR = path.resolve(process.cwd(), 'data');
-
-function resolveSafeDataFile(): string {
-  const raw = (process.env.DATA_FILE || '').trim();
-  if (!raw) {
-    return path.join(DEFAULT_DATA_DIR, 'plane-store.json');
-  }
-  const resolved = path.resolve(DEFAULT_DATA_DIR, path.basename(raw));
-  if (!resolved.startsWith(DEFAULT_DATA_DIR + path.sep)) {
-    return path.join(DEFAULT_DATA_DIR, 'plane-store.json');
-  }
-  return resolved;
-}
-
-const DATA_FILE = resolveSafeDataFile();
-
 const ALLOWED_ORIGINS = (process.env.FRONTEND_ORIGIN || '')
   .split(',')
   .map((o) => o.trim().replace(/\/+$/, ''))
   .filter(Boolean);
 
-function isValidStoreState(value: unknown): value is PlaneStoreState {
-  if (!value || typeof value !== 'object') return false;
-  const s = value as Record<string, unknown>;
-  return (
-    typeof s.workspace === 'object' &&
-    s.workspace !== null &&
-    Array.isArray(s.members) &&
-    Array.isArray(s.projects) &&
-    Array.isArray(s.states) &&
-    Array.isArray(s.labels) &&
-    Array.isArray(s.workItems) &&
-    Array.isArray(s.cycles) &&
-    Array.isArray(s.modules) &&
-    Array.isArray(s.views) &&
-    Array.isArray(s.pages) &&
-    Array.isArray(s.intakeItems)
-  );
-}
-
-function loadStore(): PlaneStoreState {
-  try {
-    if (!fs.existsSync(DATA_FILE)) {
-      const seed = createSeedState();
-      saveStore(seed);
-      return seed;
-    }
-    const raw = fs.readFileSync(DATA_FILE, 'utf-8');
-    const parsed = JSON.parse(raw);
-    if (isValidStoreState(parsed)) {
-      return parsed;
-    }
-  } catch (err) {
-    console.warn('[plane-api] Could not read data file, seeding defaults:', (err as Error).message);
-  }
-  const seed = createSeedState();
-  saveStore(seed);
-  return seed;
-}
-
-function saveStore(next: PlaneStoreState): void {
-  fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
-  const tmpFile = `${DATA_FILE}.${process.pid}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(next, null, 2), { encoding: 'utf-8', mode: 0o600 });
-  fs.renameSync(tmpFile, DATA_FILE);
-}
-
-let store: PlaneStoreState = loadStore();
-
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
+app.use('/api/auth', express.json({ limit: '32kb' }));
+app.use('/api/email', express.json({ limit: '64kb' }));
 app.use(express.json({ limit: '2mb' }));
 
 // CORS for configured frontend origins
@@ -145,6 +84,8 @@ const BLOCKED_EXACT_BASENAMES = new Set([
   'firebase-blueprint.json',
   'security_spec.md',
   'eslint.config.js',
+  'eslint.config.mjs',
+  'eslint.config.cjs',
   'dockerfile',
   'docker-compose.yml',
   'docker-compose.yaml',
@@ -156,12 +97,15 @@ const BLOCKED_EXACT_BASENAMES = new Set([
   'package-lock.json',
   'bun.lock',
   'bun.lockb',
+  'yarn.lock',
+  'pnpm-lock.yaml',
   'tsconfig.json',
   'vite.config.ts',
   'server.ts',
   'plane-store.json',
   'readme.md',
   'security.md',
+  'agents.md',
   'contributing.md',
   'changelog.md',
   'license',
@@ -338,7 +282,7 @@ registerCustomAuthRoutes(app, ALLOWED_ORIGINS);
 
 // Direct email sending via Resend API
 app.get('/api/email/status', (req: Request, res: Response) => {
-  handleEmailStatus(req, res);
+  void handleEmailStatus(req, res);
 });
 
 app.post('/api/email/send', (req: Request, res: Response) => {
@@ -407,17 +351,19 @@ app.post('/api/reset', (req: Request, res: Response) => {
   void handleResetStore(req, res, ALLOWED_ORIGINS);
 });
 
-// Granular REST endpoints
-app.get('/api/projects', requireApiSecret, (_req: Request, res: Response) => {
-  res.json(store.projects);
+// Granular REST endpoints (backed by the shared workspace store so there is no split-brain)
+app.get('/api/projects', requireApiSecret, async (_req: Request, res: Response) => {
+  const { state } = await loadWorkspaceStore();
+  res.json(state.projects);
 });
 
-app.post('/api/projects', requireApiSecret, (req: Request, res: Response) => {
+app.post('/api/projects', requireApiSecret, async (req: Request, res: Response) => {
   const { name, identifier, description, color, network } = req.body ?? {};
   if (typeof name !== 'string' || !name.trim()) {
     res.status(400).json({ error: 'Project name is required' });
     return;
   }
+  const { state: store } = await loadWorkspaceStore();
   const id = `proj-${crypto.randomBytes(4).toString('hex')}`;
   const cleanId =
     typeof identifier === 'string' && identifier.trim()
@@ -425,9 +371,9 @@ app.post('/api/projects', requireApiSecret, (req: Request, res: Response) => {
       : name.trim().replace(/[^a-zA-Z]/g, '').slice(0, 3).toUpperCase() || 'PRJ';
   const project: Project = {
     id,
-    name: name.trim(),
+    name: name.trim().slice(0, 80),
     identifier: cleanId,
-    description: typeof description === 'string' ? description.trim() : '',
+    description: typeof description === 'string' ? description.trim().slice(0, 1000) : '',
     icon: 'layers',
     color: typeof color === 'string' && /^#[0-9a-fA-F]{6}$/.test(color) ? color : '#3f76ff',
     network: network === 'private' ? 'private' : 'public',
@@ -444,16 +390,16 @@ app.post('/api/projects', requireApiSecret, (req: Request, res: Response) => {
     { id: `${id}-done`, projectId: id, name: 'Done', group: 'completed', color: '#16a34a', order: 3 },
     { id: `${id}-cancelled`, projectId: id, name: 'Cancelled', group: 'cancelled', color: '#dc2626', order: 4 },
   ];
-  store = {
+  await saveWorkspaceStore({
     ...store,
     projects: [...store.projects, project],
     states: [...store.states, ...defaultStates],
-  };
-  saveStore(store);
+  });
   res.status(201).json(project);
 });
 
-app.get('/api/work-items', requireApiSecret, (req: Request, res: Response) => {
+app.get('/api/work-items', requireApiSecret, async (req: Request, res: Response) => {
+  const { state: store } = await loadWorkspaceStore();
   const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : '';
   const items = projectId
     ? store.workItems.filter((w) => w.projectId === projectId)
@@ -461,7 +407,8 @@ app.get('/api/work-items', requireApiSecret, (req: Request, res: Response) => {
   res.json(items);
 });
 
-app.post('/api/work-items', requireApiSecret, (req: Request, res: Response) => {
+app.post('/api/work-items', requireApiSecret, async (req: Request, res: Response) => {
+  const { state: store } = await loadWorkspaceStore();
   const body = req.body ?? {};
   if (typeof body.projectId !== 'string' || !store.projects.some((p) => p.id === body.projectId)) {
     res.status(400).json({ error: 'Valid projectId is required' });
@@ -486,17 +433,17 @@ app.post('/api/work-items', requireApiSecret, (req: Request, res: Response) => {
     id: `wi-${crypto.randomBytes(5).toString('hex')}`,
     projectId: body.projectId,
     sequenceId: seq,
-    title: body.title.trim(),
-    description: typeof body.description === 'string' ? body.description.trim() : '',
+    title: body.title.trim().slice(0, 200),
+    description: typeof body.description === 'string' ? body.description.trim().slice(0, 5000) : '',
     stateId,
     priority: validPriorities.has(body.priority) ? body.priority : 'none',
-    assigneeIds: Array.isArray(body.assigneeIds) ? body.assigneeIds.filter((x: unknown) => typeof x === 'string') : [],
-    labelIds: Array.isArray(body.labelIds) ? body.labelIds.filter((x: unknown) => typeof x === 'string') : [],
-    cycleId: typeof body.cycleId === 'string' ? body.cycleId : null,
-    moduleIds: Array.isArray(body.moduleIds) ? body.moduleIds.filter((x: unknown) => typeof x === 'string') : [],
-    estimatePoint: typeof body.estimatePoint === 'number' ? body.estimatePoint : null,
-    startDate: typeof body.startDate === 'string' ? body.startDate : null,
-    targetDate: typeof body.targetDate === 'string' ? body.targetDate : null,
+    assigneeIds: Array.isArray(body.assigneeIds) ? body.assigneeIds.filter((x: unknown) => typeof x === 'string').slice(0, 20) : [],
+    labelIds: Array.isArray(body.labelIds) ? body.labelIds.filter((x: unknown) => typeof x === 'string').slice(0, 20) : [],
+    cycleId: typeof body.cycleId === 'string' ? body.cycleId.slice(0, 128) : null,
+    moduleIds: Array.isArray(body.moduleIds) ? body.moduleIds.filter((x: unknown) => typeof x === 'string').slice(0, 20) : [],
+    estimatePoint: typeof body.estimatePoint === 'number' && Number.isFinite(body.estimatePoint) ? body.estimatePoint : null,
+    startDate: typeof body.startDate === 'string' ? body.startDate.slice(0, 32) : null,
+    targetDate: typeof body.targetDate === 'string' ? body.targetDate.slice(0, 32) : null,
     completedAt: chosenState?.group === 'completed' ? now : null,
     createdById: store.workspace.currentUserId,
     createdAt: now,
@@ -513,13 +460,17 @@ app.post('/api/work-items', requireApiSecret, (req: Request, res: Response) => {
       },
     ],
   };
-  store = { ...store, workItems: [item, ...store.workItems] };
-  saveStore(store);
+  await saveWorkspaceStore({ ...store, workItems: [item, ...store.workItems] });
   res.status(201).json(item);
 });
 
-app.patch('/api/work-items/:id', requireApiSecret, (req: Request, res: Response) => {
+app.patch('/api/work-items/:id', requireApiSecret, async (req: Request, res: Response) => {
   const { id } = req.params;
+  if (typeof id !== 'string' || !id || id.length > 128) {
+    res.status(400).json({ error: 'Invalid work item ID' });
+    return;
+  }
+  const { state: store } = await loadWorkspaceStore();
   const existing = store.workItems.find((w) => w.id === id);
   if (!existing) {
     res.status(404).json({ error: 'Work item not found' });
@@ -528,23 +479,29 @@ app.patch('/api/work-items/:id', requireApiSecret, (req: Request, res: Response)
   const body = req.body ?? {};
   const allowedPriorities = new Set(['urgent', 'high', 'medium', 'low', 'none']);
   const patch: Partial<WorkItem> = {};
-  if (typeof body.title === 'string' && body.title.trim()) patch.title = body.title.trim();
-  if (typeof body.description === 'string') patch.description = body.description;
+  if (typeof body.title === 'string' && body.title.trim()) patch.title = body.title.trim().slice(0, 200);
+  if (typeof body.description === 'string') patch.description = body.description.slice(0, 5000);
   if (typeof body.stateId === 'string' && store.states.some((s) => s.id === body.stateId)) {
     patch.stateId = body.stateId;
   }
   if (typeof body.priority === 'string' && allowedPriorities.has(body.priority)) {
     patch.priority = body.priority as WorkItem['priority'];
   }
-  if (body.cycleId === null || typeof body.cycleId === 'string') patch.cycleId = body.cycleId;
-  if (body.estimatePoint === null || typeof body.estimatePoint === 'number') {
+  if (body.cycleId === null || typeof body.cycleId === 'string') {
+    patch.cycleId = typeof body.cycleId === 'string' ? body.cycleId.slice(0, 128) : null;
+  }
+  if (body.estimatePoint === null || (typeof body.estimatePoint === 'number' && Number.isFinite(body.estimatePoint))) {
     patch.estimatePoint = body.estimatePoint;
   }
-  if (body.startDate === null || typeof body.startDate === 'string') patch.startDate = body.startDate;
-  if (body.targetDate === null || typeof body.targetDate === 'string') patch.targetDate = body.targetDate;
-  if (Array.isArray(body.assigneeIds)) patch.assigneeIds = body.assigneeIds.filter((x: unknown) => typeof x === 'string');
-  if (Array.isArray(body.labelIds)) patch.labelIds = body.labelIds.filter((x: unknown) => typeof x === 'string');
-  if (Array.isArray(body.moduleIds)) patch.moduleIds = body.moduleIds.filter((x: unknown) => typeof x === 'string');
+  if (body.startDate === null || typeof body.startDate === 'string') {
+    patch.startDate = typeof body.startDate === 'string' ? body.startDate.slice(0, 32) : null;
+  }
+  if (body.targetDate === null || typeof body.targetDate === 'string') {
+    patch.targetDate = typeof body.targetDate === 'string' ? body.targetDate.slice(0, 32) : null;
+  }
+  if (Array.isArray(body.assigneeIds)) patch.assigneeIds = body.assigneeIds.filter((x: unknown) => typeof x === 'string').slice(0, 20);
+  if (Array.isArray(body.labelIds)) patch.labelIds = body.labelIds.filter((x: unknown) => typeof x === 'string').slice(0, 20);
+  if (Array.isArray(body.moduleIds)) patch.moduleIds = body.moduleIds.filter((x: unknown) => typeof x === 'string').slice(0, 20);
 
   const now = new Date().toISOString();
   let completedAt = existing.completedAt;
@@ -553,31 +510,49 @@ app.patch('/api/work-items/:id', requireApiSecret, (req: Request, res: Response)
     completedAt = nextState?.group === 'completed' ? now : null;
   }
   const updated: WorkItem = { ...existing, ...patch, completedAt, updatedAt: now };
-  store = {
+  await saveWorkspaceStore({
     ...store,
     workItems: store.workItems.map((w) => (w.id === id ? updated : w)),
-  };
-  saveStore(store);
+  });
   res.json(updated);
 });
 
-app.delete('/api/work-items/:id', requireApiSecret, (req: Request, res: Response) => {
+app.delete('/api/work-items/:id', requireApiSecret, async (req: Request, res: Response) => {
   const { id } = req.params;
-  const before = store.workItems.length;
-  store = { ...store, workItems: store.workItems.filter((w) => w.id !== id) };
-  if (store.workItems.length === before) {
+  if (typeof id !== 'string' || !id || id.length > 128) {
+    res.status(400).json({ error: 'Invalid work item ID' });
+    return;
+  }
+  const { state: store } = await loadWorkspaceStore();
+  const nextItems = store.workItems.filter((w) => w.id !== id);
+  if (nextItems.length === store.workItems.length) {
     res.status(404).json({ error: 'Work item not found' });
     return;
   }
-  saveStore(store);
+  await saveWorkspaceStore({ ...store, workItems: nextItems });
   res.status(204).end();
 });
 
-app.get('/api/cycles', requireApiSecret, (_req: Request, res: Response) => res.json(store.cycles));
-app.get('/api/modules', requireApiSecret, (_req: Request, res: Response) => res.json(store.modules));
-app.get('/api/views', requireApiSecret, (_req: Request, res: Response) => res.json(store.views));
-app.get('/api/pages', requireApiSecret, (_req: Request, res: Response) => res.json(store.pages));
-app.get('/api/intake', requireApiSecret, (_req: Request, res: Response) => res.json(store.intakeItems));
+app.get('/api/cycles', requireApiSecret, async (_req: Request, res: Response) => {
+  const { state } = await loadWorkspaceStore();
+  res.json(state.cycles);
+});
+app.get('/api/modules', requireApiSecret, async (_req: Request, res: Response) => {
+  const { state } = await loadWorkspaceStore();
+  res.json(state.modules);
+});
+app.get('/api/views', requireApiSecret, async (_req: Request, res: Response) => {
+  const { state } = await loadWorkspaceStore();
+  res.json(state.views);
+});
+app.get('/api/pages', requireApiSecret, async (_req: Request, res: Response) => {
+  const { state } = await loadWorkspaceStore();
+  res.json(state.pages);
+});
+app.get('/api/intake', requireApiSecret, async (_req: Request, res: Response) => {
+  const { state } = await loadWorkspaceStore();
+  res.json(state.intakeItems);
+});
 
 app.use('/api/*', (_req: Request, res: Response) => {
   res.status(404).json({ error: 'API route not found' });
