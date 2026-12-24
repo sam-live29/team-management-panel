@@ -353,7 +353,13 @@ export function computeCycleBurndown(
   states: ProjectState[],
   todayIso: string
 ): BurndownPoint[] {
-  const totalDays = Math.max(1, diffDaysIso(cycle.startDate, cycle.endDate));
+  const startMs = parseIsoDate(cycle.startDate).getTime();
+  const endMs = parseIsoDate(cycle.endDate).getTime();
+  const rawDays = diffDaysIso(cycle.startDate, cycle.endDate);
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || !Number.isFinite(rawDays)) {
+    return [];
+  }
+  const totalDays = Math.max(1, rawDays);
   const totalItems = items.length;
   const completedStateIds = new Set(
     states.filter((s) => s.group === 'completed').map((s) => s.id)

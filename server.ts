@@ -6,7 +6,6 @@ import dotenv from 'dotenv';
 import express, { NextFunction, Request, Response } from 'express';
 import type { Project, ProjectState, WorkItem } from './src/types/plane';
 import { getNextSequenceId } from './src/utils/planeLogic';
-import { createSupabaseServerClient } from './src/utils/supabase.server';
 import { registerCustomAuthRoutes } from './server/auth.js';
 import {
   handleEmailMessages,
@@ -312,30 +311,6 @@ app.post('/api/email/preferences', (req: Request, res: Response) => {
 // Health check endpoint
 app.get('/api/health', (req: Request, res: Response) => {
   void handleHealth(req, res);
-});
-
-app.get('/api/supabase/status', requireApiSecret, async (req: Request, res: Response) => {
-  try {
-    const supabase = createSupabaseServerClient(req, res);
-    const { data, error } = await supabase.auth.getSession();
-    if (error) {
-      res.status(502).json({
-        configured: true,
-        connected: false,
-      });
-      return;
-    }
-    res.json({
-      configured: true,
-      connected: true,
-      hasSession: Boolean(data.session),
-    });
-  } catch {
-    res.status(503).json({
-      configured: false,
-      connected: false,
-    });
-  }
 });
 
 // Full workspace sync endpoints (shared with Vercel serverless /api/store and /api/reset)

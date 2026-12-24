@@ -110,6 +110,9 @@ function sanitizeClientStore(parsed: PlaneStoreState): PlaneStoreState {
     emailPreferences: Array.isArray(parsed.emailPreferences)
       ? parsed.emailPreferences.slice(0, 500)
       : [],
+    ...(parsed.mailState && typeof parsed.mailState === 'object'
+      ? { mailState: parsed.mailState }
+      : {}),
   };
 }
 
@@ -505,6 +508,37 @@ export function usePlaneStore(authOptions?: {
       emailLogs: (prev.emailLogs ?? []).filter((entry) => entry.id !== id),
     }));
   }, []);
+
+  const updateMailState = useCallback(
+    (
+      updater:
+        | NonNullable<PlaneStoreState['mailState']>
+        | ((prev: NonNullable<PlaneStoreState['mailState']>) => NonNullable<PlaneStoreState['mailState']>)
+    ) => {
+      const empty: NonNullable<PlaneStoreState['mailState']> = {
+        readIds: [],
+        starredIds: [],
+        archivedIds: [],
+        trashedIds: [],
+        hiddenIds: [],
+        labels: ['Important', 'Follow-up'],
+        labelMap: {},
+        drafts: [],
+        signature: '',
+        density: 'comfortable',
+        defaultFolder: 'all',
+      };
+      setState((prev) => {
+        const current = prev.mailState ?? empty;
+        const next = typeof updater === 'function' ? updater(current) : updater;
+        return {
+          ...prev,
+          mailState: next,
+        };
+      });
+    },
+    []
+  );
 
   const syncAuthenticatedUser = useCallback(
     (profile: { name: string; email: string; avatarUrl: string }) => {
@@ -1424,6 +1458,7 @@ export function usePlaneStore(authOptions?: {
     mergeCloudData,
     addEmailLog,
     deleteEmailLog,
+    updateMailState,
     setEmailPreference,
     syncAuthenticatedUser,
     createProject,

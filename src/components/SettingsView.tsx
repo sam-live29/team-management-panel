@@ -4,6 +4,7 @@ import {
   CheckSquare,
   ChevronDown,
   ChevronUp,
+  Compass,
   Copy,
   Download,
   Mail,
@@ -13,7 +14,6 @@ import {
   RotateCcw,
   Search,
   Send,
-  Shield,
   ShieldCheck,
   Square,
   Tag,
@@ -23,22 +23,15 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import {
-  EmailSettingsTab,
-  type EmailServiceStatus,
-  type SendEmailInput,
-} from './EmailSettingsTab';
+import type { EmailServiceStatus, SendEmailInput } from './EmailSettingsTab';
 import {
   BUILTIN_ROLES,
-  CustomRole,
-  EmailPreference,
   Invitation,
   Member,
   MemberRole,
   PlaneStoreState,
   Project,
   ProjectNetwork,
-  RolePermissions,
   STATE_GROUP_META,
   StateGroup,
 } from '../types/plane';
@@ -61,74 +54,31 @@ import {
   Textarea,
 } from './ui';
 
-type WorkspaceTab =
-  | 'overview'
-  | 'members'
-  | 'invitations'
-  | 'email'
-  | 'roles'
-  | 'general'
-  | 'security'
-  | 'appearance'
-  | 'data';
+type WorkspaceTab = 'overview' | 'members' | 'invitations' | 'roles' | 'general' | 'data';
 
 type ProjectTab = 'general' | 'states' | 'labels';
 
 const BUILTIN_ROLE_DESCRIPTIONS: Record<string, string> = {
-  Admin: 'Full access to workspace configuration, members, roles, templates, and all projects.',
-  Member: 'Can create and manage projects, work items, cycles, modules, views, and pages.',
-  Guest: 'Scoped access to view and comment on assigned projects and work items.',
+  Admin: 'Full workspace control: invite or remove members, change roles, update workspace settings, and clear data.',
+  Member: 'Collaborate across projects, work items, cycles, modules, views, pages, intake, and email; edit own profile.',
+  Guest: 'Collaborate on shared projects and work items; workspace administration is read-only.',
 };
 
-const EMPTY_PERMISSIONS: RolePermissions = {
-  manageWorkspace: false,
-  manageMembers: false,
-  manageProjects: false,
-  manageWorkItems: true,
-  manageDocs: true,
-};
-
-const ROLE_PERMISSION_LABELS: Array<{
-  key: keyof RolePermissions;
-  label: string;
-  description: string;
-}> = [
-  { key: 'manageWorkspace', label: 'Manage workspace', description: 'Edit workspace identity, appearance, and email templates.' },
-  { key: 'manageMembers', label: 'Manage members', description: 'Invite teammates, edit profiles, and assign roles.' },
-  { key: 'manageProjects', label: 'Manage projects', description: 'Create, configure, and archive projects, states, and labels.' },
-  { key: 'manageWorkItems', label: 'Manage work items', description: 'Create, edit, assign, and transition work items.' },
-  { key: 'manageDocs', label: 'Manage cycles & docs', description: 'Create and edit cycles, modules, views, and pages.' },
-];
-
-const PERMISSION_MATRIX: Array<{
+const REAL_ACCESS_MATRIX: Array<{
   category: string;
   capability: string;
-  permKey: keyof RolePermissions;
   admin: boolean;
   member: boolean;
   guest: boolean;
 }> = [
-  { category: 'Workspace', capability: 'View workspace overview', permKey: 'manageWorkItems', admin: true, member: true, guest: true },
-  { category: 'Workspace', capability: 'Edit workspace name, slug & appearance', permKey: 'manageWorkspace', admin: true, member: false, guest: false },
-  { category: 'Workspace', capability: 'Manage email templates & defaults', permKey: 'manageWorkspace', admin: true, member: false, guest: false },
-  { category: 'Members', capability: 'View member directory', permKey: 'manageWorkItems', admin: true, member: true, guest: true },
-  { category: 'Members', capability: 'Invite new members', permKey: 'manageMembers', admin: true, member: false, guest: false },
-  { category: 'Members', capability: 'Change roles & remove members', permKey: 'manageMembers', admin: true, member: false, guest: false },
-  { category: 'Projects', capability: 'Create & configure projects', permKey: 'manageProjects', admin: true, member: true, guest: false },
-  { category: 'Projects', capability: 'Delete projects', permKey: 'manageWorkspace', admin: true, member: false, guest: false },
-  { category: 'Projects', capability: 'Manage workflow states & labels', permKey: 'manageProjects', admin: true, member: true, guest: false },
-  { category: 'Work Items', capability: 'Create, edit & transition work items', permKey: 'manageWorkItems', admin: true, member: true, guest: false },
-  { category: 'Work Items', capability: 'Comment & view assigned items', permKey: 'manageWorkItems', admin: true, member: true, guest: true },
-  { category: 'Cycles & Docs', capability: 'Manage cycles, modules & saved views', permKey: 'manageDocs', admin: true, member: true, guest: false },
-  { category: 'Cycles & Docs', capability: 'Create & edit project pages', permKey: 'manageDocs', admin: true, member: true, guest: false },
+  { category: 'Administration', capability: 'Invite members, revoke invites & accept manually', admin: true, member: false, guest: false },
+  { category: 'Administration', capability: 'Change member roles & remove members', admin: true, member: false, guest: false },
+  { category: 'Administration', capability: 'Clear workspace data & import backups', admin: true, member: false, guest: false },
+  { category: 'Collaboration', capability: 'View directory & export member list CSV', admin: true, member: true, guest: true },
+  { category: 'Collaboration', capability: 'Edit own display name', admin: true, member: true, guest: true },
+  { category: 'Collaboration', capability: 'Work on projects, items, cycles, modules, views, pages & intake', admin: true, member: true, guest: true },
+  { category: 'Collaboration', capability: 'Send & organize workspace emails', admin: true, member: true, guest: true },
 ];
-
-function makeRoleId(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return `role-${crypto.randomUUID().slice(0, 8)}`;
-  }
-  return `role-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-}
 
 function formatShortTimestamp(iso: string): string {
   const d = new Date(iso);
@@ -149,18 +99,15 @@ function sanitizeSlug(value: string): string {
     .replace(/^-|-$/g, '');
 }
 
-export type WorkspaceSettingsMode = 'all' | 'team' | 'email' | 'settings';
+export type WorkspaceSettingsMode = 'all' | 'team' | 'settings';
 
 interface WorkspaceSettingsViewProps {
   store: PlaneStoreState;
   mode?: WorkspaceSettingsMode;
   initialTab?: WorkspaceTab;
-  initialEmailTo?: string;
-  onClearInitialEmailTo?: () => void;
   onOpenEmail?: (email: string) => void;
   currentUserEmail?: string;
   emailStatus: EmailServiceStatus | null;
-  loadingEmailStatus: boolean;
   onUpdateWorkspace: (patch: Partial<PlaneStoreState['workspace']>) => void;
   onUpdateMember: (id: string, patch: Partial<Pick<Member, 'name' | 'title' | 'role'>>) => void;
   onRemoveMember: (id: string) => void;
@@ -173,34 +120,26 @@ interface WorkspaceSettingsViewProps {
     customMessage?: string;
   }) => void;
   onSendEmail: (input: SendEmailInput) => Promise<{ ok: boolean; error?: string }>;
-  onDeleteEmailLog?: (id: string) => void;
-  onUpdateEmailPreference?: (input: {
-    email: string;
-    status: 'subscribed' | 'unsubscribed';
-    source: EmailPreference['source'];
-    consentConfirmed?: boolean;
-    consentNote?: string;
-  }) => void;
-  canFetchRemoteEmail?: boolean;
   onAcceptInvitation: (id: string) => void;
   onRevokeInvitation: (id: string) => void;
   onResetDemo: () => void;
   onImportStore?: (next: PlaneStoreState) => void;
   onSignOut?: () => void;
+  onStartTour?: () => void;
+  onShowChecklist?: () => void;
+  onResetOnboarding?: () => void;
   onNotify: (message: string) => void;
 }
 
 const DEFAULT_TAB_BY_MODE: Record<WorkspaceSettingsMode, WorkspaceTab> = {
   all: 'overview',
   team: 'members',
-  email: 'email',
   settings: 'general',
 };
 
 const ALLOWED_TABS_BY_MODE: Record<WorkspaceSettingsMode, WorkspaceTab[]> = {
-  all: ['overview', 'members', 'invitations', 'email', 'roles', 'general', 'data'],
+  all: ['overview', 'members', 'invitations', 'roles', 'general', 'data'],
   team: ['members', 'invitations', 'roles'],
-  email: ['email'],
   settings: ['general', 'data'],
 };
 
@@ -208,25 +147,22 @@ export function WorkspaceSettingsView({
   store,
   mode = 'all',
   initialTab,
-  initialEmailTo,
-  onClearInitialEmailTo,
   onOpenEmail,
   currentUserEmail,
   emailStatus,
-  loadingEmailStatus,
   onUpdateWorkspace,
   onUpdateMember,
   onRemoveMember,
   onInviteMember,
   onSendEmail,
-  onDeleteEmailLog,
-  onUpdateEmailPreference,
-  canFetchRemoteEmail,
   onAcceptInvitation,
   onRevokeInvitation,
   onResetDemo,
   onImportStore,
   onSignOut,
+  onStartTour,
+  onShowChecklist,
+  onResetOnboarding,
   onNotify,
 }: WorkspaceSettingsViewProps) {
   const resolveInitialTab = (nextMode: WorkspaceSettingsMode, requested?: WorkspaceTab): WorkspaceTab => {
@@ -276,36 +212,14 @@ export function WorkspaceSettingsView({
   const [inviteEmailSubject, setInviteEmailSubject] = useState('');
   const [inviteEmailMessage, setInviteEmailMessage] = useState('');
   const [inviteEmailCustomized, setInviteEmailCustomized] = useState(false);
-  const [inviteShowNewRole, setInviteShowNewRole] = useState(false);
-  const [inlineRoleName, setInlineRoleName] = useState('');
-  const [inlineRoleDesc, setInlineRoleDesc] = useState('');
-  const [inlineRoleError, setInlineRoleError] = useState('');
   const [inviteError, setInviteError] = useState('');
-
-  // Custom role dialog (Roles tab)
-  const [roleDialogOpen, setRoleDialogOpen] = useState(false);
-  const [editingCustomRole, setEditingCustomRole] = useState<CustomRole | null>(null);
-  const [roleNameDraft, setRoleNameDraft] = useState('');
-  const [roleDescDraft, setRoleDescDraft] = useState('');
-  const [rolePermsDraft, setRolePermsDraft] = useState<RolePermissions>(EMPTY_PERMISSIONS);
-  const [roleFormError, setRoleFormError] = useState('');
-  const [deletingCustomRole, setDeletingCustomRole] = useState<CustomRole | null>(null);
 
   // Customize & resend invitation modal
   const [resendInviteTarget, setResendInviteTarget] = useState<Invitation | null>(null);
   const [resendSubject, setResendSubject] = useState('');
   const [resendMessage, setResendMessage] = useState('');
   const [resendError, setResendError] = useState('');
-
-  // Quick compose recipient for Email tab
-  const [composeInitialTo, setComposeInitialTo] = useState<string>(initialEmailTo ?? '');
   const [resendingInviteId, setResendingInviteId] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (initialEmailTo) {
-      setComposeInitialTo(initialEmailTo);
-    }
-  }, [initialEmailTo]);
 
   // Invitations filter, search & revoke confirm
   const [inviteFilter, setInviteFilter] = useState<'all' | Invitation['status']>('all');
@@ -316,25 +230,26 @@ export function WorkspaceSettingsView({
   const [resetOpen, setResetOpen] = useState(false);
   const [importError, setImportError] = useState('');
 
-  const customRoles = store.workspace.customRoles ?? [];
+  const activeMember = useMemo(() => {
+    const email = (currentUserEmail || '').trim().toLowerCase();
+    if (email) {
+      const byEmail = store.members.find((m) => m.email.toLowerCase() === email);
+      if (byEmail) return byEmail;
+    }
+    return store.members.find((m) => m.id === store.workspace.currentUserId) ?? null;
+  }, [store.members, store.workspace.currentUserId, currentUserEmail]);
+
+  const isCurrentUserAdmin = activeMember ? activeMember.role === 'Admin' : store.members.length <= 1;
+
   const allRoles = useMemo<MemberRole[]>(() => {
     const names = new Set<string>(BUILTIN_ROLES);
-    for (const r of customRoles) {
-      if (r.name.trim()) names.add(r.name.trim());
-    }
     for (const m of store.members) {
       if (m.role && m.role.trim()) names.add(m.role.trim());
     }
     return Array.from(names);
-  }, [customRoles, store.members]);
+  }, [store.members]);
 
-  const roleDescriptionMap = useMemo(() => {
-    const map: Record<string, string> = { ...BUILTIN_ROLE_DESCRIPTIONS };
-    for (const r of customRoles) {
-      map[r.name] = r.description || 'Custom workspace role.';
-    }
-    return map;
-  }, [customRoles]);
+  const roleDescriptionMap = BUILTIN_ROLE_DESCRIPTIONS;
 
   const defaultInviteTemplate = useMemo(
     () =>
@@ -360,7 +275,10 @@ export function WorkspaceSettingsView({
       email: email.trim().toLowerCase() || 'teammate@company.com',
       role: role || 'Member',
       title: title.trim() || role || 'Team Member',
-      loginUrl: typeof window !== 'undefined' ? window.location.origin : '',
+      loginUrl:
+        typeof window !== 'undefined'
+          ? `${window.location.origin}/?email=${encodeURIComponent(email.trim().toLowerCase())}`
+          : '',
       senderName: store.workspace.emailSenderName || store.workspace.name,
     };
     return {
@@ -500,24 +418,8 @@ export function WorkspaceSettingsView({
     }
   };
 
-  const duplicateCustomRole = (role: CustomRole) => {
-    let candidate = `${role.name} Copy`;
-    let n = 2;
-    while (allRoles.some((r) => r.toLowerCase() === candidate.toLowerCase())) {
-      candidate = `${role.name} Copy ${n}`;
-      n += 1;
-    }
-    const clone: CustomRole = {
-      id: makeRoleId(),
-      name: candidate,
-      description: role.description,
-      permissions: { ...role.permissions },
-    };
-    onUpdateWorkspace({ customRoles: [...customRoles, clone] });
-    onNotify(`Duplicated role as "${candidate}".`);
-  };
-
   const openInviteDialog = () => {
+    if (!isCurrentUserAdmin) return;
     const initialRole: MemberRole = 'Member';
     const preview = buildInvitePreview('', initialRole, '');
     setInviteBulkMode(false);
@@ -530,42 +432,8 @@ export function WorkspaceSettingsView({
     setInviteEmailSubject(preview.subject);
     setInviteEmailMessage(preview.message);
     setInviteEmailCustomized(false);
-    setInviteShowNewRole(false);
-    setInlineRoleName('');
-    setInlineRoleDesc('');
-    setInlineRoleError('');
     setInviteError('');
     setInviteOpen(true);
-  };
-
-  const handleCreateInlineRole = () => {
-    const clean = inlineRoleName.trim();
-    if (!clean) {
-      setInlineRoleError('Role name is required.');
-      return;
-    }
-    if (allRoles.some((r) => r.toLowerCase() === clean.toLowerCase())) {
-      setInlineRoleError('A role with this name already exists.');
-      return;
-    }
-    const created: CustomRole = {
-      id: makeRoleId(),
-      name: clean,
-      description: inlineRoleDesc.trim() || `Custom role for ${clean} teammates.`,
-      permissions: { ...EMPTY_PERMISSIONS },
-    };
-    onUpdateWorkspace({ customRoles: [...customRoles, created] });
-    setInviteRole(clean);
-    if (!inviteEmailCustomized) {
-      const next = buildInvitePreview(inviteEmail, clean, inviteTitle);
-      setInviteEmailSubject(next.subject);
-      setInviteEmailMessage(next.message);
-    }
-    setInlineRoleName('');
-    setInlineRoleDesc('');
-    setInlineRoleError('');
-    setInviteShowNewRole(false);
-    onNotify(`Created custom role "${clean}".`);
   };
 
   const handleInviteSubmit = (e: React.FormEvent) => {
@@ -645,12 +513,7 @@ export function WorkspaceSettingsView({
   };
 
   const handleQuickEmail = (email: string) => {
-    if (mode === 'team' && onOpenEmail) {
-      onOpenEmail(email);
-      return;
-    }
-    setComposeInitialTo(email);
-    setTab('email');
+    onOpenEmail?.(email);
   };
 
   const openResendInviteDialog = (inv: Invitation) => {
@@ -659,7 +522,7 @@ export function WorkspaceSettingsView({
       email: inv.email,
       role: inv.role,
       title: inv.title || inv.role,
-      loginUrl: window.location.origin,
+      loginUrl: `${window.location.origin}/?email=${encodeURIComponent(inv.email)}`,
       senderName: store.workspace.emailSenderName || store.workspace.name,
     };
     setResendInviteTarget(inv);
@@ -699,85 +562,6 @@ export function WorkspaceSettingsView({
     onNotify(`Invitation email sent to ${targetEmail}.`);
   };
 
-  const openCreateRoleDialog = () => {
-    setEditingCustomRole(null);
-    setRoleNameDraft('');
-    setRoleDescDraft('');
-    setRolePermsDraft({ ...EMPTY_PERMISSIONS });
-    setRoleFormError('');
-    setRoleDialogOpen(true);
-  };
-
-  const openEditRoleDialog = (role: CustomRole) => {
-    setEditingCustomRole(role);
-    setRoleNameDraft(role.name);
-    setRoleDescDraft(role.description);
-    setRolePermsDraft({ ...role.permissions });
-    setRoleFormError('');
-    setRoleDialogOpen(true);
-  };
-
-  const handleSaveRoleDialog = (e: React.FormEvent) => {
-    e.preventDefault();
-    const clean = roleNameDraft.trim();
-    if (!clean) {
-      setRoleFormError('Role name is required.');
-      return;
-    }
-    if (BUILTIN_ROLES.some((b) => b.toLowerCase() === clean.toLowerCase())) {
-      setRoleFormError('That name is reserved for a built-in role.');
-      return;
-    }
-    const conflict = customRoles.find(
-      (r) => r.name.toLowerCase() === clean.toLowerCase() && r.id !== editingCustomRole?.id
-    );
-    if (conflict) {
-      setRoleFormError('A custom role with this name already exists.');
-      return;
-    }
-
-    if (editingCustomRole) {
-      const oldName = editingCustomRole.name;
-      const nextRoles = customRoles.map((r) =>
-        r.id === editingCustomRole.id
-          ? {
-              ...r,
-              name: clean,
-              description: roleDescDraft.trim() || `Custom role for ${clean} teammates.`,
-              permissions: { ...rolePermsDraft },
-            }
-          : r
-      );
-      onUpdateWorkspace({ customRoles: nextRoles });
-      if (oldName !== clean) {
-        store.members
-          .filter((m) => m.role === oldName)
-          .forEach((m) => onUpdateMember(m.id, { role: clean }));
-      }
-      onNotify(`Updated role "${clean}".`);
-    } else {
-      const created: CustomRole = {
-        id: makeRoleId(),
-        name: clean,
-        description: roleDescDraft.trim() || `Custom role for ${clean} teammates.`,
-        permissions: { ...rolePermsDraft },
-      };
-      onUpdateWorkspace({ customRoles: [...customRoles, created] });
-      onNotify(`Created role "${clean}".`);
-    }
-    setRoleDialogOpen(false);
-  };
-
-  const handleDeleteCustomRole = (role: CustomRole) => {
-    const nextRoles = customRoles.filter((r) => r.id !== role.id);
-    onUpdateWorkspace({ customRoles: nextRoles });
-    store.members
-      .filter((m) => m.role === role.name)
-      .forEach((m) => onUpdateMember(m.id, { role: 'Member' }));
-    if (roleFilter === role.name) setRoleFilter('all');
-    onNotify(`Deleted role "${role.name}". Affected members moved to Member.`);
-  };
-
   const openEditMember = (member: Member) => {
     setEditingMember(member);
     setEditName(member.name);
@@ -793,6 +577,11 @@ export function WorkspaceSettingsView({
       setEditError('Display name is required.');
       return;
     }
+    if (!isCurrentUserAdmin) {
+      onUpdateMember(editingMember.id, { name: editName.trim() });
+      setEditingMember(null);
+      return;
+    }
     if (editingMember.role === 'Admin' && editRole !== 'Admin' && adminCount <= 1) {
       setEditError('Cannot demote the last workspace Admin.');
       return;
@@ -806,18 +595,19 @@ export function WorkspaceSettingsView({
   };
 
   const handleCopyInviteLink = async (inv: Invitation) => {
-    const link = `${window.location.origin}/invite/${inv.id}?workspace=${encodeURIComponent(
-      store.workspace.slug
-    )}`;
+    const link = `${window.location.origin}/?email=${encodeURIComponent(inv.email)}`;
     try {
       await navigator.clipboard.writeText(link);
-      onNotify('Invite link copied to clipboard.');
+      onNotify('Sign-in link copied to clipboard.');
     } catch {
-      onNotify(`Invite reference: ${inv.id}`);
+      onNotify(link);
     }
   };
 
   const canRemoveMember = (m: Member): { allowed: boolean; reason?: string } => {
+    if (!isCurrentUserAdmin) {
+      return { allowed: false, reason: 'Only workspace Admins can remove members.' };
+    }
     if (store.members.length <= 1) {
       return { allowed: false, reason: 'Cannot remove the only member.' };
     }
@@ -834,8 +624,8 @@ export function WorkspaceSettingsView({
   const slugDirty = sanitizeSlug(slugDraft) !== store.workspace.slug;
 
   const groupedPermissions = useMemo(() => {
-    const map = new Map<string, typeof PERMISSION_MATRIX>();
-    for (const row of PERMISSION_MATRIX) {
+    const map = new Map<string, typeof REAL_ACCESS_MATRIX>();
+    for (const row of REAL_ACCESS_MATRIX) {
       const list = map.get(row.category) ?? [];
       list.push(row);
       map.set(row.category, list);
@@ -847,50 +637,41 @@ export function WorkspaceSettingsView({
     mode === 'team'
       ? {
           title: 'Team',
-          description: 'Manage workspace members, pending invitations, and role permissions.',
-          showInvite: true,
+          description: 'Manage workspace members, pending invitations, and access rules.',
+          showInvite: isCurrentUserAdmin,
         }
-      : mode === 'email'
+      : mode === 'settings'
         ? {
-            title: 'Email',
-            description: 'Write and send custom emails to teammates and review sent messages.',
+            title: 'Settings',
+            description: 'Essential workspace details, session, and backups.',
             showInvite: false,
           }
-        : mode === 'settings'
-          ? {
-              title: 'Settings',
-              description: 'Essential workspace details, session, and backups.',
-              showInvite: false,
-            }
-          : {
-              title: 'Team & Settings',
-              description: 'Manage workspace members, invitations, role permissions, and configuration.',
-              showInvite: true,
-            };
+        : {
+            title: 'Team & Settings',
+            description: 'Manage workspace members, invitations, access rules, and configuration.',
+            showInvite: isCurrentUserAdmin,
+          };
 
   const tabItems: Array<{ key: WorkspaceTab; label: string; count?: number }> =
     mode === 'team'
       ? [
           { key: 'members', label: 'Members', count: store.members.length },
           { key: 'invitations', label: 'Invitations', count: pendingInvitations.length },
-          { key: 'roles', label: 'Roles' },
+          { key: 'roles', label: 'Roles & access' },
         ]
       : mode === 'settings'
         ? [
             { key: 'general', label: 'General' },
             { key: 'data', label: 'Data' },
           ]
-        : mode === 'email'
-          ? []
-          : [
-              { key: 'overview', label: 'Overview' },
-              { key: 'members', label: 'Members', count: store.members.length },
-              { key: 'invitations', label: 'Invitations', count: pendingInvitations.length },
-              { key: 'email', label: 'Email' },
-              { key: 'roles', label: 'Roles' },
-              { key: 'general', label: 'General' },
-              { key: 'data', label: 'Data' },
-            ];
+        : [
+            { key: 'overview', label: 'Overview' },
+            { key: 'members', label: 'Members', count: store.members.length },
+            { key: 'invitations', label: 'Invitations', count: pendingInvitations.length },
+            { key: 'roles', label: 'Roles & access' },
+            { key: 'general', label: 'General' },
+            { key: 'data', label: 'Data' },
+          ];
 
   return (
     <div className="mx-auto w-full max-w-[1040px] px-4 py-6 sm:px-8 sm:py-8 animate-fade-in">
@@ -1040,6 +821,11 @@ export function WorkspaceSettingsView({
         {/* MEMBERS TAB */}
         {tab === 'members' && (
           <div className="space-y-4">
+            {!isCurrentUserAdmin && (
+              <p className="rounded-lg border border-[var(--border)] bg-[var(--bg-subtle)] px-4 py-2.5 text-[12px] text-[var(--fg-secondary)]">
+                Only workspace Admins can invite members, change roles, or remove teammates. You can view the directory, email teammates, and edit your own display name.
+              </p>
+            )}
             <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
               <div className="relative flex-1 sm:max-w-xs">
                 <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--fg-muted)]" />
@@ -1112,25 +898,27 @@ export function WorkspaceSettingsView({
                   </button>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <div className="flex items-center gap-1.5">
-                    <div className="w-32">
-                      <Select
-                        aria-label="Bulk role"
-                        selectSize="sm"
-                        value={bulkRoleTarget}
-                        onChange={(e) => setBulkRoleTarget(e.target.value as MemberRole)}
-                      >
-                        {allRoles.map((r) => (
-                          <option key={r} value={r}>
-                            {r}
-                          </option>
-                        ))}
-                      </Select>
+                  {isCurrentUserAdmin && (
+                    <div className="flex items-center gap-1.5">
+                      <div className="w-32">
+                        <Select
+                          aria-label="Bulk role"
+                          selectSize="sm"
+                          value={bulkRoleTarget}
+                          onChange={(e) => setBulkRoleTarget(e.target.value as MemberRole)}
+                        >
+                          {allRoles.map((r) => (
+                            <option key={r} value={r}>
+                              {r}
+                            </option>
+                          ))}
+                        </Select>
+                      </div>
+                      <Button variant="secondary" size="xs" onClick={applyBulkRole}>
+                        Set role
+                      </Button>
                     </div>
-                    <Button variant="secondary" size="xs" onClick={applyBulkRole}>
-                      Set role
-                    </Button>
-                  </div>
+                  )}
                   <Button
                     variant="primary"
                     size="xs"
@@ -1254,11 +1042,13 @@ export function WorkspaceSettingsView({
                                 aria-label={`Role for ${m.name}`}
                                 selectSize="sm"
                                 value={m.role}
-                                disabled={isLastAdmin}
+                                disabled={!isCurrentUserAdmin || isLastAdmin}
                                 title={
-                                  isLastAdmin
-                                    ? 'At least one Admin must remain in the workspace.'
-                                    : undefined
+                                  !isCurrentUserAdmin
+                                    ? 'Only workspace Admins can change roles.'
+                                    : isLastAdmin
+                                      ? 'At least one Admin must remain in the workspace.'
+                                      : undefined
                                 }
                                 onChange={(e) =>
                                   onUpdateMember(m.id, { role: e.target.value as MemberRole })
@@ -1283,6 +1073,7 @@ export function WorkspaceSettingsView({
                                 <IconButton
                                   label={`Edit ${m.name}`}
                                   size="sm"
+                                  disabled={!isCurrentUserAdmin && m.id !== activeMember?.id}
                                   onClick={() => openEditMember(m)}
                                 >
                                   <Pencil className="h-3.5 w-3.5" />
@@ -1353,15 +1144,17 @@ export function WorkspaceSettingsView({
                 </div>
               </div>
 
-              <Button variant="secondary" size="sm" onClick={openInviteDialog}>
-                New invitation
-              </Button>
+              {isCurrentUserAdmin && (
+                <Button variant="secondary" size="sm" onClick={openInviteDialog}>
+                  New invitation
+                </Button>
+              )}
             </div>
 
             <p className="text-[12px] text-[var(--fg-muted)]">
               {emailStatus?.configured
-                ? `Invited emails are automatically authorized to sign in with Email OTP. Direct invite emails send via Resend (${emailStatus.fromEmail}).`
-                : 'Invited emails are authorized to sign in once added. Configure RESEND_API_KEY on the server to send invitation emails directly.'}
+                ? `Invited emails are authorized to sign in with Email OTP and auto-join on first login. Emails send via Resend (${emailStatus.fromEmail}).`
+                : 'Invited emails are authorized to sign in and auto-join on first login. Configure RESEND_API_KEY on the server to email invites directly.'}
             </p>
 
             {filteredInvitations.length === 0 ? (
@@ -1372,11 +1165,13 @@ export function WorkspaceSettingsView({
                     ? 'No invitations recorded yet'
                     : `No ${inviteFilter} invitations`
                 }
-                description="Invite a teammate by email to assign their role and track onboarding."
+                description="Invite a teammate by email to authorize sign-in and assign their role."
                 action={
-                  <Button variant="primary" size="sm" onClick={openInviteDialog}>
-                    Invite member
-                  </Button>
+                  isCurrentUserAdmin ? (
+                    <Button variant="primary" size="sm" onClick={openInviteDialog}>
+                      Invite member
+                    </Button>
+                  ) : undefined
                 }
               />
             ) : (
@@ -1434,7 +1229,7 @@ export function WorkspaceSettingsView({
                               </span>
                             </td>
                             <td className="px-4 py-3">
-                              {inv.status === 'pending' ? (
+                              {inv.status === 'pending' && isCurrentUserAdmin ? (
                                 <div className="flex items-center justify-end gap-1.5">
                                   <IconButton
                                     label={`Customize and send invitation email to ${inv.email}`}
@@ -1445,7 +1240,7 @@ export function WorkspaceSettingsView({
                                     <Send className="h-3.5 w-3.5" />
                                   </IconButton>
                                   <IconButton
-                                    label={`Copy invite link for ${inv.email}`}
+                                    label={`Copy sign-in link for ${inv.email}`}
                                     size="sm"
                                     onClick={() => handleCopyInviteLink(inv)}
                                   >
@@ -1484,48 +1279,9 @@ export function WorkspaceSettingsView({
           </div>
         )}
 
-        {/* EMAIL TAB */}
-        {tab === 'email' && (
-          <EmailSettingsTab
-            store={store}
-            emailStatus={emailStatus}
-            loadingStatus={loadingEmailStatus}
-            canFetchRemote={canFetchRemoteEmail}
-            currentUserEmail={currentUserEmail}
-            initialTo={composeInitialTo}
-            embedded
-            onClearInitialTo={() => {
-              setComposeInitialTo('');
-              onClearInitialEmailTo?.();
-            }}
-            onUpdateWorkspace={onUpdateWorkspace}
-            onSendEmail={onSendEmail}
-            onDeleteEmailLog={onDeleteEmailLog}
-            onNotify={onNotify}
-          />
-        )}
-
-        {/* ROLES TAB */}
+        {/* ROLES & ACCESS TAB */}
         {tab === 'roles' && (
           <div className="space-y-5">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-center gap-2 text-[12px] text-[var(--fg-secondary)]">
-                <Shield className="h-4 w-4 text-[var(--fg-muted)]" />
-                <span>
-                  {BUILTIN_ROLES.length} built-in roles · {customRoles.length}{' '}
-                  {customRoles.length === 1 ? 'custom role' : 'custom roles'}
-                </span>
-              </div>
-              <Button
-                variant="primary"
-                size="sm"
-                leftIcon={<Plus className="h-3.5 w-3.5" />}
-                onClick={openCreateRoleDialog}
-              >
-                Create role
-              </Button>
-            </div>
-
             <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
               {BUILTIN_ROLES.map((role) => {
                 const count = store.members.filter((m) => m.role === role).length;
@@ -1552,68 +1308,6 @@ export function WorkspaceSettingsView({
                     <p className="mt-2 text-[12px] leading-relaxed text-[var(--fg-secondary)]">
                       {BUILTIN_ROLE_DESCRIPTIONS[role]}
                     </p>
-                    <div className="mt-3 text-[11px] text-[var(--fg-muted)]">Built-in role</div>
-                  </Card>
-                );
-              })}
-
-              {customRoles.map((role) => {
-                const count = store.members.filter((m) => m.role === role.name).length;
-                const enabledPerms = Object.values(role.permissions).filter(Boolean).length;
-                return (
-                  <Card key={role.id} className="flex flex-col justify-between p-4">
-                    <div>
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex min-w-0 items-center gap-2">
-                          <Shield className="h-4 w-4 shrink-0 text-[var(--fg-secondary)]" />
-                          <h3 className="truncate font-display text-[14px] font-semibold text-[var(--fg-primary)]">
-                            {role.name}
-                          </h3>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setRoleFilter(role.name);
-                            setTab('members');
-                          }}
-                          className="shrink-0 font-mono text-[11px] text-[var(--fg-muted)] tabular-nums hover:text-[var(--fg-primary)] hover:underline"
-                        >
-                          {count} {count === 1 ? 'member' : 'members'}
-                        </button>
-                      </div>
-                      <p className="mt-2 text-[12px] leading-relaxed text-[var(--fg-secondary)]">
-                        {role.description || 'Custom workspace role.'}
-                      </p>
-                    </div>
-                    <div className="mt-3 flex items-center justify-between border-t border-[var(--border)] pt-2.5">
-                      <span className="font-mono text-[11px] text-[var(--fg-muted)] tabular-nums">
-                        {enabledPerms}/5 permissions
-                      </span>
-                      <div className="flex items-center gap-1">
-                        <IconButton
-                          label={`Duplicate role ${role.name}`}
-                          size="sm"
-                          onClick={() => duplicateCustomRole(role)}
-                        >
-                          <Copy className="h-3.5 w-3.5" />
-                        </IconButton>
-                        <IconButton
-                          label={`Edit role ${role.name}`}
-                          size="sm"
-                          onClick={() => openEditRoleDialog(role)}
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </IconButton>
-                        <IconButton
-                          label={`Delete role ${role.name}`}
-                          size="sm"
-                          onClick={() => setDeletingCustomRole(role)}
-                          className="hover:text-[var(--danger)]"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </IconButton>
-                      </div>
-                    </div>
                   </Card>
                 );
               })}
@@ -1622,10 +1316,10 @@ export function WorkspaceSettingsView({
             <Card className="overflow-hidden">
               <div className="border-b border-[var(--border)] px-5 py-3.5">
                 <h2 className="font-display text-[14px] font-semibold text-[var(--fg-primary)]">
-                  Permission matrix
+                  Access rules
                 </h2>
                 <p className="text-[12px] text-[var(--fg-muted)]">
-                  Baseline access rules enforced per built-in and custom role.
+                  Enforced by the server and mirrored across workspace controls.
                 </p>
               </div>
               <div className="overflow-x-auto">
@@ -1636,11 +1330,6 @@ export function WorkspaceSettingsView({
                       <th className="w-24 px-4 py-2.5 text-center">Admin</th>
                       <th className="w-24 px-4 py-2.5 text-center">Member</th>
                       <th className="w-24 px-4 py-2.5 text-center">Guest</th>
-                      {customRoles.map((r) => (
-                        <th key={r.id} className="w-28 px-4 py-2.5 text-center">
-                          {r.name}
-                        </th>
-                      ))}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[var(--border)]">
@@ -1648,7 +1337,7 @@ export function WorkspaceSettingsView({
                       <React.Fragment key={category}>
                         <tr className="bg-[var(--bg-subtle)]/50">
                           <td
-                            colSpan={4 + customRoles.length}
+                            colSpan={4}
                             className="px-5 py-1.5 text-[11.5px] font-medium text-[var(--fg-secondary)]"
                           >
                             {category}
@@ -1662,21 +1351,6 @@ export function WorkspaceSettingsView({
                             {(['admin', 'member', 'guest'] as const).map((col) => (
                               <td key={col} className="px-4 py-2.5 text-center">
                                 {row[col] ? (
-                                  <Check
-                                    aria-label="Allowed"
-                                    className="mx-auto h-3.5 w-3.5 text-[var(--fg-primary)]"
-                                  />
-                                ) : (
-                                  <Minus
-                                    aria-label="Not allowed"
-                                    className="mx-auto h-3.5 w-3.5 text-[var(--fg-muted)] opacity-50"
-                                  />
-                                )}
-                              </td>
-                            ))}
-                            {customRoles.map((r) => (
-                              <td key={r.id} className="px-4 py-2.5 text-center">
-                                {r.permissions[row.permKey] ? (
                                   <Check
                                     aria-label="Allowed"
                                     className="mx-auto h-3.5 w-3.5 text-[var(--fg-primary)]"
@@ -1794,6 +1468,23 @@ export function WorkspaceSettingsView({
                     <option value="public">Public</option>
                   </Select>
                 </Field>
+                <div className="space-y-1.5 sm:col-span-2">
+                  <div className="text-[12px] font-medium text-[var(--fg-primary)]">
+                    Display density
+                  </div>
+                  <SegmentedControl<'comfortable' | 'compact'>
+                    ariaLabel="Workspace display density"
+                    value={store.workspace.compactMode ? 'compact' : 'comfortable'}
+                    onChange={(next) => {
+                      onUpdateWorkspace({ compactMode: next === 'compact' });
+                      onNotify(`Switched to ${next} density.`);
+                    }}
+                    items={[
+                      { key: 'comfortable', label: 'Comfortable' },
+                      { key: 'compact', label: 'Compact' },
+                    ]}
+                  />
+                </div>
               </div>
             </SettingCard>
 
@@ -1815,6 +1506,43 @@ export function WorkspaceSettingsView({
                 </span>
               </div>
             </SettingCard>
+
+            {(onStartTour || onShowChecklist || onResetOnboarding) && (
+              <SettingCard
+                title="Onboarding & product tour"
+                description="Replay the interactive walkthrough or bring back the getting started checklist."
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  {onStartTour && (
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      leftIcon={<Compass className="h-3.5 w-3.5" />}
+                      onClick={onStartTour}
+                    >
+                      Start tour
+                    </Button>
+                  )}
+                  {onShowChecklist && (
+                    <Button variant="secondary" size="sm" onClick={onShowChecklist}>
+                      Show checklist
+                    </Button>
+                  )}
+                  {onResetOnboarding && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        onResetOnboarding();
+                        onNotify('Onboarding progress reset.');
+                      }}
+                    >
+                      Reset progress
+                    </Button>
+                  )}
+                </div>
+              </SettingCard>
+            )}
           </div>
         )}
 
@@ -1848,7 +1576,7 @@ export function WorkspaceSettingsView({
                   Export JSON
                 </Button>
 
-                {onImportStore && (
+                {onImportStore && isCurrentUserAdmin && (
                   <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-3 text-[12px] font-medium text-[var(--fg-primary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]">
                     <Upload className="h-3.5 w-3.5" />
                     <span>Import JSON</span>
@@ -1892,21 +1620,23 @@ export function WorkspaceSettingsView({
               </div>
             </SettingCard>
 
-            <SettingCard
-              title="Clear workspace data"
-              description="Remove all projects, work items, cycles, modules, views, pages, invitations, and email logs. Your active admin account is kept."
-              destructive
-              footerHint="This action cannot be undone."
-              footerAction={
-                <Button variant="danger" size="sm" onClick={() => setResetOpen(true)}>
-                  Clear data
-                </Button>
-              }
-            >
-              <p className="text-[12px] text-[var(--fg-secondary)]">
-                Workspace records are persisted to your configured database and mirrored in browser storage.
-              </p>
-            </SettingCard>
+            {isCurrentUserAdmin && (
+              <SettingCard
+                title="Clear workspace data"
+                description="Remove all projects, work items, cycles, modules, views, pages, invitations, and email logs. Your active admin account is kept."
+                destructive
+                footerHint="This action cannot be undone."
+                footerAction={
+                  <Button variant="danger" size="sm" onClick={() => setResetOpen(true)}>
+                    Clear data
+                  </Button>
+                }
+              >
+                <p className="text-[12px] text-[var(--fg-secondary)]">
+                  Workspace records are persisted to your configured database and mirrored in browser storage.
+                </p>
+              </SettingCard>
+            )}
           </div>
         )}
       </div>
@@ -2004,17 +1734,6 @@ export function WorkspaceSettingsView({
                 >
                   Role
                 </label>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setInviteShowNewRole((prev) => !prev);
-                    setInlineRoleError('');
-                  }}
-                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--fg-secondary)] transition-colors hover:text-[var(--fg-primary)]"
-                >
-                  <Plus className="h-3 w-3" />
-                  {inviteShowNewRole ? 'Close' : 'New role'}
-                </button>
               </div>
               <Select
                 id="inv-role"
@@ -2058,48 +1777,8 @@ export function WorkspaceSettingsView({
             </Field>
           </div>
 
-          {inviteShowNewRole && (
-            <div className="rounded-lg border border-[var(--border)] bg-[var(--bg-subtle)] p-3.5 space-y-3">
-              <div className="text-[12px] font-medium text-[var(--fg-primary)]">
-                Create a custom role
-              </div>
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                <Input
-                  type="text"
-                  inputSize="sm"
-                  aria-label="New role name"
-                  value={inlineRoleName}
-                  onChange={(e) => {
-                    setInlineRoleName(e.target.value);
-                    if (inlineRoleError) setInlineRoleError('');
-                  }}
-                  placeholder="Role name (e.g. Tech Lead)"
-                />
-                <Input
-                  type="text"
-                  inputSize="sm"
-                  aria-label="New role description"
-                  value={inlineRoleDesc}
-                  onChange={(e) => setInlineRoleDesc(e.target.value)}
-                  placeholder="Short description (optional)"
-                />
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] text-[var(--danger)]">{inlineRoleError || ''}</span>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="xs"
-                  onClick={handleCreateInlineRole}
-                >
-                  Add &amp; select role
-                </Button>
-              </div>
-            </div>
-          )}
-
           <p className="text-[11px] leading-relaxed text-[var(--fg-muted)]">
-            {roleDescriptionMap[inviteRole] || 'Custom workspace role.'}
+            {roleDescriptionMap[inviteRole] || 'Standard workspace access.'}
           </p>
 
           <div className="border-t border-[var(--border)] pt-3.5 space-y-3">
@@ -2252,101 +1931,6 @@ export function WorkspaceSettingsView({
         </div>
       </Dialog>
 
-      {/* Create / Edit Custom Role Dialog */}
-      <Dialog
-        open={roleDialogOpen}
-        onClose={() => setRoleDialogOpen(false)}
-        title={editingCustomRole ? 'Edit custom role' : 'Create custom role'}
-        description="Define a role name, summary, and baseline capabilities for workspace members."
-        size="md"
-        onSubmit={handleSaveRoleDialog}
-        footer={
-          <>
-            <Button variant="secondary" size="sm" onClick={() => setRoleDialogOpen(false)}>
-              Cancel
-            </Button>
-            <Button variant="primary" size="sm" type="submit">
-              {editingCustomRole ? 'Save role' : 'Create role'}
-            </Button>
-          </>
-        }
-      >
-        <div className="space-y-4">
-          <Field label="Role name" htmlFor="role-name" error={roleFormError}>
-            <Input
-              id="role-name"
-              autoFocus
-              type="text"
-              maxLength={40}
-              hasError={!!roleFormError}
-              value={roleNameDraft}
-              onChange={(e) => {
-                setRoleNameDraft(e.target.value);
-                if (roleFormError) setRoleFormError('');
-              }}
-              placeholder="e.g. Tech Lead, QA Reviewer, Contractor"
-            />
-          </Field>
-
-          <Field label="Description" htmlFor="role-desc" hint="Optional">
-            <Input
-              id="role-desc"
-              type="text"
-              maxLength={160}
-              value={roleDescDraft}
-              onChange={(e) => setRoleDescDraft(e.target.value)}
-              placeholder="Briefly describe what this role can access"
-            />
-          </Field>
-
-          <div className="space-y-2 border-t border-[var(--border)] pt-3.5">
-            <div className="text-[12px] font-medium text-[var(--fg-primary)]">Permissions</div>
-            <div className="space-y-2">
-              {ROLE_PERMISSION_LABELS.map((perm) => (
-                <label
-                  key={perm.key}
-                  className="flex cursor-pointer items-start gap-2.5 rounded-md border border-[var(--border)] bg-[var(--bg-subtle)] px-3 py-2 text-[12px]"
-                >
-                  <input
-                    type="checkbox"
-                    checked={rolePermsDraft[perm.key]}
-                    onChange={(e) =>
-                      setRolePermsDraft((prev) => ({
-                        ...prev,
-                        [perm.key]: e.target.checked,
-                      }))
-                    }
-                    className="mt-0.5 h-3.5 w-3.5 accent-[var(--fg-primary)]"
-                  />
-                  <span>
-                    <span className="font-medium text-[var(--fg-primary)]">{perm.label}</span>
-                    <span className="block text-[11px] text-[var(--fg-muted)]">
-                      {perm.description}
-                    </span>
-                  </span>
-                </label>
-              ))}
-            </div>
-          </div>
-        </div>
-      </Dialog>
-
-      {/* Delete Custom Role Confirm */}
-      <ConfirmDialog
-        open={!!deletingCustomRole}
-        onClose={() => setDeletingCustomRole(null)}
-        onConfirm={() => {
-          if (deletingCustomRole) handleDeleteCustomRole(deletingCustomRole);
-        }}
-        title="Delete custom role"
-        description={
-          deletingCustomRole
-            ? `Delete "${deletingCustomRole.name}"? Any workspace members assigned to this role will be reassigned to Member.`
-            : ''
-        }
-        confirmLabel="Delete role"
-      />
-
       {/* Edit Member Dialog */}
       <Dialog
         open={!!editingMember}
@@ -2386,6 +1970,7 @@ export function WorkspaceSettingsView({
                 id="em-title"
                 type="text"
                 inputSize="sm"
+                disabled={!isCurrentUserAdmin}
                 value={editTitle}
                 onChange={(e) => setEditTitle(e.target.value)}
               />
@@ -2395,7 +1980,7 @@ export function WorkspaceSettingsView({
                 id="em-role"
                 selectSize="sm"
                 value={editRole}
-                disabled={editingMember?.role === 'Admin' && adminCount <= 1}
+                disabled={!isCurrentUserAdmin || (editingMember?.role === 'Admin' && adminCount <= 1)}
                 onChange={(e) => setEditRole(e.target.value as MemberRole)}
               >
                 {allRoles.map((r) => (
@@ -2406,6 +1991,11 @@ export function WorkspaceSettingsView({
               </Select>
             </Field>
           </div>
+          {!isCurrentUserAdmin && (
+            <p className="text-[11.5px] text-[var(--fg-muted)]">
+              Only workspace Admins can update titles or roles.
+            </p>
+          )}
         </div>
       </Dialog>
 

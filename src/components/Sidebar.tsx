@@ -290,6 +290,7 @@ export function Sidebar({
         <div className="px-2.5 pt-2.5 pb-1">
           <button
             type="button"
+            data-tour="sidebar-new-item"
             tabIndex={collapsed ? -1 : 0}
             onClick={() => {
               if (store.projects.length === 0) {
@@ -376,6 +377,7 @@ export function Sidebar({
                     <button
                       key={section}
                       type="button"
+                      data-tour={`sidebar-${section}`}
                       tabIndex={collapsed ? -1 : 0}
                       onClick={() => handleNav({ kind: 'global', section })}
                       className={navItemClass(active)}
@@ -409,6 +411,7 @@ export function Sidebar({
                       <button
                         key={section}
                         type="button"
+                        data-tour={`sidebar-${section}`}
                         tabIndex={collapsed ? -1 : 0}
                         onClick={() => handleNav({ kind: 'global', section })}
                         className={navItemClass(active)}

@@ -121,6 +121,7 @@ interface MailLocalMeta {
   starredIds: string[];
   archivedIds: string[];
   trashedIds: string[];
+  hiddenIds: string[];
   labels: string[];
   labelMap: Record<string, string[]>;
   drafts: EmailDraft[];
@@ -143,6 +144,7 @@ interface EmailSettingsTabProps {
   embedded?: boolean;
   onClearInitialTo?: () => void;
   onUpdateWorkspace?: (patch: Partial<PlaneStoreState['workspace']>) => void;
+  onUpdateMailState?: (next: NonNullable<PlaneStoreState['mailState']>) => void;
   onSendEmail: (input: SendEmailInput) => Promise<{ ok: boolean; error?: string }>;
   onDeleteEmailLog?: (id: string) => void;
   onRefreshStatus?: () => void;
@@ -156,6 +158,7 @@ const EMPTY_META: MailLocalMeta = {
   starredIds: [],
   archivedIds: [],
   trashedIds: [],
+  hiddenIds: [],
   labels: DEFAULT_LABELS,
   labelMap: {},
   drafts: [],
@@ -185,6 +188,7 @@ function loadMailMeta(storageKey: string): MailLocalMeta {
       starredIds: Array.isArray(parsed.starredIds) ? parsed.starredIds.filter((x) => typeof x === 'string') : [],
       archivedIds: Array.isArray(parsed.archivedIds) ? parsed.archivedIds.filter((x) => typeof x === 'string') : [],
       trashedIds: Array.isArray(parsed.trashedIds) ? parsed.trashedIds.filter((x) => typeof x === 'string') : [],
+      hiddenIds: Array.isArray(parsed.hiddenIds) ? parsed.hiddenIds.filter((x) => typeof x === 'string') : [],
       labels: Array.isArray(parsed.labels)
         ? parsed.labels.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
         : DEFAULT_LABELS,
@@ -456,6 +460,7 @@ export function EmailSettingsTab({
   embedded = false,
   onClearInitialTo,
   onUpdateWorkspace,
+  onUpdateMailState,
   onSendEmail,
   onDeleteEmailLog,
   onRefreshStatus,
@@ -466,8 +471,39 @@ export function EmailSettingsTab({
     [store.workspace.slug]
   );
 
-  const [meta, setMeta] = useState<MailLocalMeta>(() => loadMailMeta(storageKey));
-  const [folder, setFolder] = useState<MailFolder>(() => loadMailMeta(storageKey).defaultFolder);
+  const initialMeta = useMemo<MailLocalMeta>(() => {
+    const server = store.mailState;
+    if (server) {
+      return {
+        readIds: server.readIds ?? [],
+        starredIds: server.starredIds ?? [],
+        archivedIds: server.archivedIds ?? [],
+        trashedIds: server.trashedIds ?? [],
+        hiddenIds: server.hiddenIds ?? [],
+        labels: server.labels?.length ? server.labels : DEFAULT_LABELS,
+        labelMap: server.labelMap ?? {},
+        drafts: (server.drafts ?? []).map((d) => ({
+          id: d.id,
+          to: d.to ?? [],
+          cc: d.cc ?? [],
+          bcc: d.bcc ?? [],
+          replyTo: d.replyTo ?? '',
+          subject: d.subject ?? '',
+          body: d.body ?? '',
+          updatedAt: d.updatedAt,
+        })),
+        signature: server.signature ?? '',
+        density: server.density === 'compact' ? 'compact' : 'comfortable',
+        sortOrder: 'newest',
+        defaultFolder: server.defaultFolder === 'inbox' ? 'inbox' : 'all',
+      };
+    }
+    return loadMailMeta(storageKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storageKey]);
+
+  const [meta, setMeta] = useState<MailLocalMeta>(initialMeta);
+  const [folder, setFolder] = useState<MailFolder>(initialMeta.defaultFolder);
   const [activeLabelFilter, setActiveLabelFilter] = useState<string | null>(null);
   const [quickFilter, setQuickFilter] = useState<QuickFilter>('all');
   const [search, setSearch] = useState('');
@@ -609,10 +645,69 @@ export function EmailSettingsTab({
     return () => document.removeEventListener('mousedown', onMouseDown);
   }, [accountMenuOpen, selectMenuOpen, searchHelpOpen, labelMenuOpen]);
 
-  // Persist local mail metadata
+  // Hydrate once when store.mailState arrives asynchronously after mount
+  const hydratedFromServerRef = useRef(Boolean(store.mailState));
+  const serverSyncSkipRef = useRef(true);
+  useEffect(() => {
+    if (hydratedFromServerRef.current || !store.mailState) return;
+    hydratedFromServerRef.current = true;
+    serverSyncSkipRef.current = true;
+    const server = store.mailState;
+    setMeta((prev) => ({
+      ...prev,
+      readIds: server.readIds ?? [],
+      starredIds: server.starredIds ?? [],
+      archivedIds: server.archivedIds ?? [],
+      trashedIds: server.trashedIds ?? [],
+      hiddenIds: server.hiddenIds ?? [],
+      labels: server.labels?.length ? server.labels : DEFAULT_LABELS,
+      labelMap: server.labelMap ?? {},
+      drafts: (server.drafts ?? []).map((d) => ({
+        id: d.id,
+        to: d.to ?? [],
+        cc: d.cc ?? [],
+        bcc: d.bcc ?? [],
+        replyTo: d.replyTo ?? '',
+        subject: d.subject ?? '',
+        body: d.body ?? '',
+        updatedAt: d.updatedAt,
+      })),
+      signature: server.signature ?? '',
+      density: server.density === 'compact' ? 'compact' : 'comfortable',
+      defaultFolder: server.defaultFolder === 'inbox' ? 'inbox' : 'all',
+    }));
+  }, [store.mailState]);
+
+  // Persist mail metadata locally & sync to server workspace store
   useEffect(() => {
     saveMailMeta(storageKey, meta);
-  }, [storageKey, meta]);
+    if (serverSyncSkipRef.current) {
+      serverSyncSkipRef.current = false;
+      return;
+    }
+    onUpdateMailState?.({
+      readIds: meta.readIds,
+      starredIds: meta.starredIds,
+      archivedIds: meta.archivedIds,
+      trashedIds: meta.trashedIds,
+      hiddenIds: meta.hiddenIds,
+      labels: meta.labels,
+      labelMap: meta.labelMap,
+      drafts: meta.drafts.map((d) => ({
+        id: d.id,
+        to: d.to,
+        cc: d.cc,
+        bcc: d.bcc,
+        replyTo: d.replyTo || undefined,
+        subject: d.subject,
+        body: d.body,
+        updatedAt: d.updatedAt,
+      })),
+      signature: meta.signature,
+      density: meta.density,
+      defaultFolder: meta.defaultFolder,
+    });
+  }, [storageKey, meta, onUpdateMailState]);
 
   const showUndo = useCallback((label: string, ids: string[], kind: 'trash' | 'archive') => {
     if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
@@ -631,6 +726,7 @@ export function EmailSettingsTab({
   const starredSet = useMemo(() => new Set(meta.starredIds), [meta.starredIds]);
   const archivedSet = useMemo(() => new Set(meta.archivedIds), [meta.archivedIds]);
   const trashedSet = useMemo(() => new Set(meta.trashedIds), [meta.trashedIds]);
+  const hiddenSet = useMemo(() => new Set(meta.hiddenIds), [meta.hiddenIds]);
 
   const fetchMessages = useCallback(async () => {
     if (!canFetchRemote) {
@@ -785,9 +881,9 @@ export function EmailSettingsTab({
       });
     }
 
-    return Array.from(byId.values()).sort(
-      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-    );
+    return Array.from(byId.values())
+      .filter((msg) => !hiddenSet.has(msg.id))
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   }, [
     store.emailLogs,
     remoteMessages,
@@ -795,6 +891,7 @@ export function EmailSettingsTab({
     emailStatus?.fromEmail,
     currentUserEmail,
     onDeleteEmailLog,
+    hiddenSet,
   ]);
 
   // Group into conversations
@@ -1068,12 +1165,15 @@ export function EmailSettingsTab({
       setMeta((prev) => {
         const nextMap = { ...prev.labelMap };
         keys.forEach((k) => delete nextMap[k]);
+        const nextHidden = new Set(prev.hiddenIds);
+        ids.forEach((id) => nextHidden.add(id));
         return {
           ...prev,
           trashedIds: prev.trashedIds.filter((id) => !ids.has(id)),
           archivedIds: prev.archivedIds.filter((id) => !ids.has(id)),
           starredIds: prev.starredIds.filter((id) => !ids.has(id)),
           readIds: prev.readIds.filter((id) => !ids.has(id)),
+          hiddenIds: Array.from(nextHidden),
           labelMap: nextMap,
         };
       });
@@ -1694,7 +1794,7 @@ export function EmailSettingsTab({
       </aside>
 
       {/* Mobile Folder Bar */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg-surface)] px-3 py-2 md:hidden">
+      <div className="no-print flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg-surface)] px-3 py-2 md:hidden">
         <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
           {folders.map((item) => {
             const active = !activeLabelFilter && folder === item.key;
@@ -1734,7 +1834,7 @@ export function EmailSettingsTab({
         {/* Conversation List Column */}
         <section
           aria-label="Conversations"
-          className={`flex w-full shrink-0 flex-col border-r border-[var(--border)] bg-[var(--bg-surface)] lg:w-[372px] xl:w-[408px] ${
+          className={`no-print flex w-full shrink-0 flex-col border-r border-[var(--border)] bg-[var(--bg-surface)] lg:w-[372px] xl:w-[408px] ${
             activeThread && folder !== 'drafts' ? 'hidden lg:flex' : 'flex'
           }`}
         >
@@ -2581,7 +2681,7 @@ export function EmailSettingsTab({
         {/* Thread Reading Pane */}
         <section
           aria-label="Conversation view"
-          className={`min-w-0 flex-1 flex-col bg-[var(--bg-canvas)] ${
+          className={`email-print-region min-w-0 flex-1 flex-col bg-[var(--bg-canvas)] ${
             activeThread && folder !== 'drafts' ? 'flex' : 'hidden lg:flex'
           }`}
         >
@@ -2620,7 +2720,7 @@ export function EmailSettingsTab({
           ) : (
             <div className="flex min-h-0 flex-1 flex-col">
               {/* Reading Pane Toolbar */}
-              <div className="flex h-13 shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg-surface)] px-4 sm:px-6">
+              <div className="no-print flex h-13 shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg-surface)] px-4 sm:px-6">
                 <div className="flex items-center gap-1">
                   <IconButton
                     label="Back to list"

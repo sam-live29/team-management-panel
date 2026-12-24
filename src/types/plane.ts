@@ -298,6 +298,31 @@ export interface WorkspaceSettings {
   defaultInviteTemplateId?: string;
 }
 
+export interface WorkspaceMailDraft {
+  id: string;
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  replyTo?: string;
+  subject: string;
+  body: string;
+  updatedAt: string;
+}
+
+export interface WorkspaceMailState {
+  readIds: string[];
+  starredIds: string[];
+  archivedIds: string[];
+  trashedIds: string[];
+  hiddenIds: string[];
+  labels: string[];
+  labelMap: Record<string, string[]>;
+  drafts: WorkspaceMailDraft[];
+  signature: string;
+  density: 'comfortable' | 'compact';
+  defaultFolder: 'all' | 'inbox';
+}
+
 export interface PlaneStoreState {
   workspace: WorkspaceSettings;
   members: Member[];
@@ -313,6 +338,7 @@ export interface PlaneStoreState {
   invitations?: Invitation[];
   emailLogs?: EmailLogEntry[];
   emailPreferences?: EmailPreference[];
+  mailState?: WorkspaceMailState;
 }
 
 export type ActiveRoute =

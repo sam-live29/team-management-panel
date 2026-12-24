@@ -3,6 +3,7 @@ import {
   BarChart3,
   BookOpen,
   CircleDot,
+  Compass,
   FolderKanban,
   Home,
   Inbox,
@@ -13,6 +14,7 @@ import {
   RefreshCw,
   Search,
   Settings,
+  Sparkles,
   Sun,
   UserCheck,
   Users,
@@ -29,6 +31,8 @@ interface CommandPaletteProps {
   onOpenNewWorkItem: () => void;
   onOpenNewProject: () => void;
   onToggleTheme: () => void;
+  onStartTour?: () => void;
+  onShowChecklist?: () => void;
 }
 
 interface CommandItem {
@@ -49,6 +53,8 @@ export function CommandPalette({
   onOpenNewWorkItem,
   onOpenNewProject,
   onToggleTheme,
+  onStartTour,
+  onShowChecklist,
 }: CommandPaletteProps) {
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -105,7 +111,37 @@ export function CommandPalette({
           onToggleTheme();
           onClose();
         },
-      }
+      },
+      ...(onStartTour
+        ? [
+            {
+              id: 'act-start-tour',
+              group: 'Actions',
+              title: 'Start product tour',
+              subtitle: 'Interactive walkthrough of key features',
+              icon: <Compass className="h-4 w-4 text-[var(--fg-secondary)]" />,
+              run: () => {
+                onClose();
+                onStartTour();
+              },
+            },
+          ]
+        : []),
+      ...(onShowChecklist
+        ? [
+            {
+              id: 'act-show-checklist',
+              group: 'Actions',
+              title: 'Show onboarding checklist',
+              subtitle: 'View getting started progress',
+              icon: <Sparkles className="h-4 w-4 text-[var(--fg-secondary)]" />,
+              run: () => {
+                onClose();
+                onShowChecklist();
+              },
+            },
+          ]
+        : [])
     );
 
     list.push(
@@ -166,7 +202,7 @@ export function CommandPalette({
         id: 'nav-settings',
         group: 'Navigation',
         title: 'Settings',
-        subtitle: 'General, appearance, security, data',
+        subtitle: 'General, density, backups',
         icon: <Settings className="h-4 w-4 text-[var(--fg-muted)]" />,
         run: () => {
           onNavigate({ kind: 'global', section: 'settings' });

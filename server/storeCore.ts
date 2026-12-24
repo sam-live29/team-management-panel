@@ -92,6 +92,58 @@ function safeAvatarUrl(raw: unknown): string {
   }
 }
 
+function sanitizeStringList(value: unknown, max = 500): string[] {
+  if (!Array.isArray(value)) return [];
+  return Array.from(
+    new Set(value.filter((item): item is string => typeof item === 'string' && item.trim().length > 0))
+  ).slice(0, max);
+}
+
+function sanitizeMailState(raw: unknown): PlaneStoreState['mailState'] | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const src = raw as Record<string, unknown>;
+  const rawLabelMap =
+    src['labelMap'] && typeof src['labelMap'] === 'object' && !Array.isArray(src['labelMap'])
+      ? (src['labelMap'] as Record<string, unknown>)
+      : {};
+  const labelMap: Record<string, string[]> = {};
+  for (const [key, val] of Object.entries(rawLabelMap).slice(0, 500)) {
+    const clean = sanitizeStringList(val, 20);
+    if (clean.length > 0) labelMap[key.slice(0, 200)] = clean;
+  }
+  const drafts = Array.isArray(src['drafts'])
+    ? src['drafts']
+        .filter((d): d is Record<string, unknown> => Boolean(d && typeof d === 'object'))
+        .slice(0, 25)
+        .map((d) => ({
+          id: typeof d['id'] === 'string' ? d['id'].slice(0, 100) : '',
+          to: sanitizeStringList(d['to'], 10),
+          cc: sanitizeStringList(d['cc'], 10),
+          bcc: sanitizeStringList(d['bcc'], 10),
+          replyTo: typeof d['replyTo'] === 'string' ? d['replyTo'].slice(0, 200) : undefined,
+          subject: typeof d['subject'] === 'string' ? d['subject'].slice(0, 300) : '',
+          body: typeof d['body'] === 'string' ? d['body'].slice(0, 20000) : '',
+          updatedAt:
+            typeof d['updatedAt'] === 'string' ? d['updatedAt'].slice(0, 64) : new Date().toISOString(),
+        }))
+        .filter((d) => Boolean(d.id))
+    : [];
+
+  return {
+    readIds: sanitizeStringList(src['readIds'], 500),
+    starredIds: sanitizeStringList(src['starredIds'], 500),
+    archivedIds: sanitizeStringList(src['archivedIds'], 500),
+    trashedIds: sanitizeStringList(src['trashedIds'], 500),
+    hiddenIds: sanitizeStringList(src['hiddenIds'], 500),
+    labels: sanitizeStringList(src['labels'], 30).map((l) => l.slice(0, 32)),
+    labelMap,
+    drafts,
+    signature: typeof src['signature'] === 'string' ? src['signature'].slice(0, 2000) : '',
+    density: src['density'] === 'compact' ? 'compact' : 'comfortable',
+    defaultFolder: src['defaultFolder'] === 'inbox' ? 'inbox' : 'all',
+  };
+}
+
 function sanitizeStoreState(input: PlaneStoreState): PlaneStoreState {
   const clean = stripDangerousKeys(input) as PlaneStoreState;
   const ws = clean.workspace;
@@ -103,6 +155,8 @@ function sanitizeStoreState(input: PlaneStoreState): PlaneStoreState {
           typeof m?.color === 'string' && HEX_COLOR_RE.test(m.color) ? m.color : '#27272a',
       }))
     : [];
+
+  const mailState = sanitizeMailState(clean.mailState);
 
   return {
     ...clean,
@@ -128,6 +182,7 @@ function sanitizeStoreState(input: PlaneStoreState): PlaneStoreState {
     emailPreferences: Array.isArray(clean.emailPreferences)
       ? clean.emailPreferences.slice(0, 500)
       : [],
+    ...(mailState ? { mailState } : {}),
   };
 }
 

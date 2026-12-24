@@ -35,7 +35,15 @@ export function LoginView({
   error,
 }: LoginViewProps) {
   const [step, setStep] = useState<'password' | 'otp'>('password');
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(() => {
+    if (typeof window === 'undefined') return '';
+    try {
+      const param = new URLSearchParams(window.location.search).get('email');
+      return param ? param.trim().toLowerCase() : '';
+    } catch {
+      return '';
+    }
+  });
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [otp, setOtp] = useState('');

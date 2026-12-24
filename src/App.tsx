@@ -22,6 +22,12 @@ import { CyclesView } from './components/CyclesView';
 import { HomeView } from './components/HomeView';
 import { LoginView } from './components/LoginView';
 import { ModulesView } from './components/ModulesView';
+import {
+  OnboardingChecklist,
+  PRODUCT_TOUR_STEPS,
+  ProductTour,
+  useOnboarding,
+} from './components/OnboardingGuide';
 import { PagesView } from './components/PagesView';
 import { ProjectsDirectoryView } from './components/ProjectsDirectoryView';
 import { ProjectSettingsView, WorkspaceSettingsView } from './components/SettingsView';
@@ -115,6 +121,18 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [emailStatus, setEmailStatus] = useState<EmailServiceStatus | null>(null);
   const [loadingEmailStatus, setLoadingEmailStatus] = useState(false);
+
+  const onboarding = useOnboarding(state.workspace.slug, activeEmail);
+
+  const ensureSidebarOpen = useCallback(() => {
+    if (latestWorkspaceRef.current.sidebarCollapsed) {
+      storeApi.updateWorkspace({ sidebarCollapsed: false });
+    }
+  }, [storeApi.updateWorkspace]);
+
+  const ensureGlobalNav = useCallback(() => {
+    setRoute((prev) => (prev.kind === 'project' ? { kind: 'global', section: 'home' } : prev));
+  }, []);
 
   const [workItemPreset, setWorkItemPreset] = useState<{
     key: number;
@@ -512,6 +530,12 @@ export default function App() {
         groupBy: 'state',
       }));
     }
+    if (next.kind === 'global' && next.section === 'email') {
+      onboarding.markVisitedEmail();
+    }
+    if (next.kind === 'global' && next.section === 'team') {
+      onboarding.markVisitedTeam();
+    }
     setRoute(next);
   };
 
@@ -648,6 +672,7 @@ export default function App() {
 
           <button
             type="button"
+            data-tour="header-search"
             onClick={() => setCommandOpen(true)}
             aria-label="Open command palette"
             className="inline-flex h-8 shrink-0 items-center gap-2 rounded-md border border-[var(--border)] bg-[var(--bg-subtle)] px-2.5 text-[12px] text-[var(--fg-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)] whitespace-nowrap"
@@ -714,6 +739,7 @@ export default function App() {
               initialTo={emailComposeTo}
               onClearInitialTo={() => setEmailComposeTo('')}
               onUpdateWorkspace={(patch) => storeApi.updateWorkspace(patch)}
+              onUpdateMailState={storeApi.updateMailState}
               onSendEmail={sendWorkspaceEmail}
               onDeleteEmailLog={(id) => storeApi.deleteEmailLog(id)}
               onRefreshStatus={() => void refreshEmailStatus()}
@@ -726,24 +752,16 @@ export default function App() {
               <WorkspaceSettingsView
                 key={`${route.section}-${route.tab ?? ''}`}
                 mode={route.section}
-                canFetchRemoteEmail={auth.isAuthenticated}
-                onDeleteEmailLog={(id) => storeApi.deleteEmailLog(id)}
-                onUpdateEmailPreference={(pref) => storeApi.setEmailPreference(pref)}
                 initialTab={
                   route.tab as
                     | 'overview'
                     | 'members'
                     | 'invitations'
-                    | 'email'
                     | 'roles'
                     | 'general'
-                    | 'security'
-                    | 'appearance'
                     | 'data'
                     | undefined
                 }
-                initialEmailTo={undefined}
-                onClearInitialEmailTo={() => setEmailComposeTo('')}
                 onOpenEmail={(email) => {
                   setEmailComposeTo(email);
                   handleNavigate({ kind: 'global', section: 'email' });
@@ -751,7 +769,6 @@ export default function App() {
                 store={state}
                 currentUserEmail={activeEmail}
                 emailStatus={emailStatus}
-                loadingEmailStatus={loadingEmailStatus}
               onUpdateWorkspace={(patch) => {
                 storeApi.updateWorkspace(patch);
                 if (patch.name !== undefined || patch.slug !== undefined) {
@@ -769,7 +786,7 @@ export default function App() {
               onInviteMember={(payload) => {
                 storeApi.inviteMember(payload);
                 if (payload.sendEmail && emailStatus?.configured) {
-                  const loginUrl = window.location.origin;
+                  const loginUrl = `${window.location.origin}/?email=${encodeURIComponent(payload.email)}`;
                   const tpl = getDefaultInviteTemplate(
                     state.workspace.emailTemplates,
                     state.workspace.defaultInviteTemplateId
@@ -826,6 +843,9 @@ export default function App() {
               }}
               onImportStore={storeApi.importStoreState}
               onSignOut={handleSignOut}
+              onStartTour={onboarding.startTour}
+              onShowChecklist={onboarding.showChecklist}
+              onResetOnboarding={onboarding.resetOnboarding}
               onNotify={showToast}
             />
           )}
@@ -1098,6 +1118,8 @@ export default function App() {
         onOpenNewWorkItem={() => openNewWorkItem()}
         onOpenNewProject={() => setNewProjectOpen(true)}
         onToggleTheme={handleToggleTheme}
+        onStartTour={onboarding.startTour}
+        onShowChecklist={onboarding.showChecklist}
       />
 
       <CreateWorkItemModal
@@ -1180,6 +1202,37 @@ export default function App() {
           </Field>
         </div>
       </Dialog>
+
+      {!(route.kind === 'global' && route.section === 'email') && (
+        <OnboardingChecklist
+          store={state}
+          state={onboarding.state}
+          tourActive={onboarding.tourActive}
+          onStartTour={onboarding.startTour}
+          onToggleOpen={onboarding.setChecklistOpen}
+          onDismiss={onboarding.dismissChecklist}
+          onNavigate={handleNavigate}
+          onOpenNewProject={() => setNewProjectOpen(true)}
+          onOpenNewWorkItem={() => {
+            if (state.projects.length === 0) {
+              setNewProjectOpen(true);
+            } else {
+              openNewWorkItem();
+            }
+          }}
+        />
+      )}
+
+      <ProductTour
+        open={onboarding.tourActive}
+        stepIndex={onboarding.tourStep}
+        steps={PRODUCT_TOUR_STEPS}
+        onNext={() => onboarding.nextTourStep(PRODUCT_TOUR_STEPS.length)}
+        onPrev={onboarding.prevTourStep}
+        onSkip={onboarding.completeTour}
+        onEnsureSidebarOpen={ensureSidebarOpen}
+        onEnsureGlobalNav={ensureGlobalNav}
+      />
 
       <Toast message={toast} onDismiss={() => setToast(null)} />
     </div>
