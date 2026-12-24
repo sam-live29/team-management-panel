@@ -1,0 +1,42 @@
+node_modules/
+build/
+dist/
+dist-server/
+/data/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+
+# Firebase local config, rules, blueprints, and security specs
+firebase-applet-config.json
+firebase-blueprint.json
+firestore.rules
+DRAFT_firestore.rules
+firestore.rules.test.ts
+firestore.indexes.json
+firebase.json
+.firebaserc
+.firebase/
+security_spec.md
+firebase-debug.log*
+firestore-debug.log*
+
+# Hosting & service account credentials
+.vercel/
+*.pem
+*.key
+*.p12
+*.pfx
+*serviceAccount*.json
+*service-account*.json
+
+# Local database files, dumps, backups & compose overrides
+*.db
+*.sqlite
+*.sqlite3
+*.dump
+*.bak
+docker-compose.override.yml
+public/assets/aistudio/

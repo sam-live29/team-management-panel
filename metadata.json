@@ -1,0 +1,6 @@
+{
+  "name": "Plane",
+  "description": "Invite-only team and project management panel with work items, cycles, modules, views, pages, intake, analytics, and email.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

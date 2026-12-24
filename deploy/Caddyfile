@@ -1,0 +1,36 @@
+# Hardened Caddy reverse proxy config for EC2 / VPS self-hosting.
+# Set DOMAIN in your .env file (e.g. DOMAIN=app.example.com) for automatic TLS.
+
+{$DOMAIN:localhost} {
+	encode zstd gzip
+
+	# Block hidden dotfiles/directories, backend configs, rules, keys, and backups
+	@blocked {
+		path */.* .* /data/* /server/* /dist-server/* /supabase/* /deploy/* /docs/*
+		path *.rules *.env *.pem *.key *.p12 *.pfx *.crt *.cer *.sql *.sqlite *.sqlite3 *.db *.dump *.bak *.old *.orig *.tmp *.log *.map *.sh *.yml *.yaml *.toml *.ini *.conf
+		path /firebase-applet-config.json /firebase-blueprint.json /firebase.json /security_spec.md /Dockerfile /docker-compose.yml /package.json /package-lock.json /tsconfig.json
+	}
+	respond @blocked 404
+
+	header {
+		-Server
+		-X-Powered-By
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		# Uncomment to block embedding in external frames:
+		# X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()"
+		X-Permitted-Cross-Domain-Policies "none"
+		X-DNS-Prefetch-Control "off"
+		Cross-Origin-Opener-Policy "same-origin-allow-popups"
+	}
+
+	request_body {
+		max_size 2MB
+	}
+
+	reverse_proxy app:3000 {
+		header_up X-Real-IP {remote_host}
+	}
+}

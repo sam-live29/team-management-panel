@@ -1,0 +1,245 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  /* Vercel-inspired monochromatic light palette */
+  --bg-canvas: #fafafa;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f4f4f5;
+  --bg-hover: #f2f2f2;
+  --bg-active: #e9e9e9;
+
+  --border: #eaeaea;
+  --border-strong: #d4d4d4;
+  --border-focus: #171717;
+
+  --fg-primary: #171717;
+  --fg-secondary: #4d4d4d;
+  --fg-muted: #666666;
+  --fg-placeholder: #8f8f8f;
+
+  --btn-primary-bg: #171717;
+  --btn-primary-fg: #ffffff;
+  --btn-primary-hover: #2e2e2e;
+
+  --danger: #e5484d;
+  --danger-hover: #dc3e42;
+  --danger-soft: #fff0f0;
+  --danger-border: #fcd5d6;
+
+  --success: #16a34a;
+  --warning: #d97706;
+
+  /* Compatibility aliases for existing tokens */
+  --plane-accent: #171717;
+  --plane-accent-hover: #2e2e2e;
+  --plane-accent-soft: #f2f2f2;
+
+  --surface-canvas: var(--bg-canvas);
+  --surface-sidebar: var(--bg-surface);
+  --surface-subtle: var(--bg-subtle);
+  --surface-elevated: var(--bg-surface);
+  --surface-hover: var(--bg-hover);
+
+  --border-subtle: var(--border);
+
+  --text-primary: var(--fg-primary);
+  --text-secondary: var(--fg-secondary);
+  --text-muted: var(--fg-muted);
+  --text-placeholder: var(--fg-placeholder);
+
+  --shadow-popover: 0 4px 16px rgba(0, 0, 0, 0.08), 0 0 0 1px rgba(0, 0, 0, 0.04);
+  --shadow-dialog: 0 20px 50px rgba(0, 0, 0, 0.14), 0 0 0 1px rgba(0, 0, 0, 0.05);
+}
+
+.dark {
+  /* Vercel-inspired obsidian dark palette */
+  --bg-canvas: #000000;
+  --bg-surface: #0a0a0a;
+  --bg-subtle: #141414;
+  --bg-hover: #1a1a1a;
+  --bg-active: #222222;
+
+  --border: #262626;
+  --border-strong: #3a3a3a;
+  --border-focus: #ededed;
+
+  --fg-primary: #ededed;
+  --fg-secondary: #a1a1a1;
+  --fg-muted: #888888;
+  --fg-placeholder: #666666;
+
+  --btn-primary-bg: #ededed;
+  --btn-primary-fg: #0a0a0a;
+  --btn-primary-hover: #ffffff;
+
+  --danger: #ff5c5c;
+  --danger-hover: #e5484d;
+  --danger-soft: rgba(229, 72, 77, 0.12);
+  --danger-border: rgba(229, 72, 77, 0.35);
+
+  --success: #22c55e;
+  --warning: #f59e0b;
+
+  /* Compatibility aliases */
+  --plane-accent: #ededed;
+  --plane-accent-hover: #ffffff;
+  --plane-accent-soft: #1a1a1a;
+
+  --surface-canvas: var(--bg-canvas);
+  --surface-sidebar: var(--bg-surface);
+  --surface-subtle: var(--bg-subtle);
+  --surface-elevated: var(--bg-surface);
+  --surface-hover: var(--bg-hover);
+
+  --border-subtle: var(--border);
+
+  --text-primary: var(--fg-primary);
+  --text-secondary: var(--fg-secondary);
+  --text-muted: var(--fg-muted);
+  --text-placeholder: var(--fg-placeholder);
+
+  --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --shadow-dialog: 0 24px 64px rgba(0, 0, 0, 0.75), 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    font-family: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    background-color: var(--bg-canvas);
+    color: var(--fg-primary);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  .dark body {
+    letter-spacing: 0.005em;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  .font-display {
+    font-family: "Plus Jakarta Sans", "DM Sans", -apple-system, sans-serif;
+    letter-spacing: -0.02em;
+  }
+
+  h1 {
+    text-wrap: balance;
+  }
+
+  .font-mono,
+  code,
+  pre,
+  kbd {
+    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--border-focus);
+    outline-offset: 2px;
+  }
+
+  select option {
+    background-color: var(--bg-surface);
+    color: var(--fg-primary);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-density='compact'] main {
+  font-size: 12.5px;
+}
+
+html[data-density='compact'] table td,
+html[data-density='compact'] table th {
+  padding-top: 0.45rem;
+  padding-bottom: 0.45rem;
+}
+
+.shadow-popover {
+  box-shadow: var(--shadow-popover);
+}
+
+.shadow-dialog {
+  box-shadow: var(--shadow-dialog);
+}
+
+/* Crisp thin scrollbars matching monochrome surfaces */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: rgba(115, 115, 115, 0.22);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(115, 115, 115, 0.4);
+}
+
+.dark ::-webkit-scrollbar-thumb {
+  background-color: rgba(161, 161, 161, 0.22);
+}
+
+.dark ::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(161, 161, 161, 0.38);
+}
+
+@keyframes fadeInFast {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes overlayIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-fade-in {
+  animation: fadeInFast 140ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.animate-overlay-in {
+  animation: overlayIn 120ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
